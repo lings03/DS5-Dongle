@@ -1,5 +1,14 @@
 name: Build firmware
 
+# Every push builds all firmware variants. A successful build of the default
+# branch then replaces the repository's single `latest` release, so there is
+# always exactly one release and it always matches the tip of that branch.
+#
+# Versions are <upstream version>-lings.<N>, where N is the number of commits
+# this fork is ahead of the original project (awalol/DS5Dongle). The firmware
+# reports that string, and the release files are named after it
+# (ds5-bridge-v0.8.1-lings.5.uf2).
+
 on:
   push:
     branches:
@@ -9,12 +18,137 @@ on:
 permissions:
   contents: write
 
+env:
+  UPSTREAM_REPO: awalol/DS5Dongle
+  UPSTREAM_REF: master
+  # The upstream version this fork is based on; bump it when syncing a newer
+  # upstream. Upstream's master is past its v0.8.0 tag and carries the 0.8.1
+  # work (its web config targets "DS5Dongle v0.8.1").
+  UPSTREAM_VERSION: v0.8.1
+
 jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # the whole history: commits ahead of upstream are counted
+
+      - name: Count commits ahead of upstream
+        id: version
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags "https://github.com/${UPSTREAM_REPO}.git" "$UPSTREAM_REF"
+          ahead="$(git rev-list --count FETCH_HEAD..HEAD)"
+          version="${UPSTREAM_VERSION}-lings.${ahead}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version ($ahead commits ahead of ${UPSTREAM_REPO}@${UPSTREAM_REF})"
+
   build:
     name: Build UF2 artifacts
+    needs: version
     uses: ./.github/workflows/build-firmware.yml
     with:
-      version: ${{ github.sha }}   # reusable build shortens a full SHA to 7
+      version: ${{ needs.version.outputs.version }}
+      asset_suffix: -${{ needs.version.outputs.version }}
       picow: true
       waveshare: true
       no_batt_led_check: true
+
+  latest:
+    name: Update the latest release
+    needs: [version, build]
+    # Only the default branch feeds the release; other branches just build.
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Two pushes in a row must not interleave delete/create; the newer run
+    # waits for the older one and then replaces its release.
+    concurrency:
+      group: latest-release
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Download UF2 artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ds5-bridge*
+          path: artifacts
+          merge-multiple: true
+          # UF2s are uploaded with archive:false, so download them as raw files.
+          skip-decompress: true
+
+      - name: Collect release assets
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          for variant in "" -picow -waveshare -debug; do
+            uf2="artifacts/ds5-bridge${variant}-${VERSION}.uf2"
+            if [ ! -f "$uf2" ]; then
+              echo "Missing firmware: $uf2" >&2
+              ls -l artifacts >&2
+              exit 1
+            fi
+            cp "$uf2" release-assets/
+          done
+          cp tools/config_tool.py release-assets/config_tool.py
+          ls -l release-assets
+
+      - name: Replace the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          subject="$(git log -1 --format=%s "$GITHUB_SHA")"
+          short="${GITHUB_SHA::7}"
+          {
+            echo "Automatic build of \`${GITHUB_REF_NAME}\` at [\`${short}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}): ${subject}"
+            echo
+            echo "\`${VERSION}\` = upstream \`${UPSTREAM_VERSION}\` ([${UPSTREAM_REPO}](${GITHUB_SERVER_URL}/${UPSTREAM_REPO})) plus the commits this fork is ahead."
+            echo "This release is replaced by every successful build, so it always matches the tip of the branch."
+            echo
+            echo "| File | Board |"
+            echo "| --- | --- |"
+            echo "| \`ds5-bridge-${VERSION}.uf2\` | Raspberry Pi Pico 2 W |"
+            echo "| \`ds5-bridge-picow-${VERSION}.uf2\` | Raspberry Pi Pico W (haptics only, no speaker) |"
+            echo "| \`ds5-bridge-waveshare-${VERSION}.uf2\` | Waveshare RP2350B-Plus-W |"
+            echo "| \`ds5-bridge-debug-${VERSION}.uf2\` | Pico 2 W with USB serial logging |"
+            echo "| \`config_tool.py\` | Command-line configuration tool |"
+          } > notes.md
+
+          # One release only: drop the previous one together with its tag, then
+          # publish this build under the same tag at the new commit. Done
+          # inside the retry loop so a half-created release is cleared as well.
+          created=false
+          for attempt in 1 2 3; do
+            gh release delete latest --cleanup-tag --yes >/dev/null 2>&1 || true
+            # A tag left behind without a release (deleted by hand, say) would
+            # make the new release point at an old commit.
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" >/dev/null 2>&1 || true
+
+            if gh release create latest release-assets/* \
+                --target "$GITHUB_SHA" \
+                --title "$VERSION" \
+                --notes-file notes.md \
+                --latest; then
+              created=true
+              break
+            fi
+            echo "Release creation failed (attempt ${attempt}); retrying" >&2
+            sleep 5
+          done
+          [ "$created" = true ]
