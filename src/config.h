@@ -70,7 +70,13 @@ void config_default();
 void config_load();
 bool config_save();
 Config_body& get_config();
+// The stored (persistent) button settings. Editing and saving go through this.
 Button& get_button();
+// The tables in effect right now: the runtime profile's overlay while one is
+// active (see runtime_profile.h), the stored ones otherwise. Everything that
+// acts on controller input reads these, never get_button() directly.
+const uint8_t *active_button_remap();
+const ButtonShortcut *active_shortcuts();
 void set_config(const uint8_t *new_config, const uint16_t len);
 void set_button_remap(const uint8_t *new_remap, uint16_t len);
 void set_shortcut(const uint8_t *new_shortcuts, uint16_t len);

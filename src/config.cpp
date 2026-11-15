@@ -10,6 +10,7 @@
 #include "bt.h"
 #include "button_shortcut.h"
 #include "button_utils.h"
+#include "runtime_profile.h"
 #include "status_gpio.h"
 #include "utils.h"
 #include "hardware/flash.h"
@@ -171,28 +172,7 @@ void button_remap_valid() {
 
 void shortcut_valid() {
     for (auto &shortcut : storage.button.shortcuts) {
-        if (!shortcut_slot_valid(shortcut)) {
-            // Slot enablement is represented only by trigger_a; normalize every
-            // invalid or disabled slot to one deterministic byte representation.
-            shortcut.trigger_a = BUTTON_SHORTCUT_DISABLED;
-            shortcut.trigger_b = BUTTON_SHORTCUT_DISABLED;
-            shortcut.action = ShortcutActionKeyboard;
-            shortcut.flags = 0;
-            memset(shortcut.payload, 0, sizeof(shortcut.payload));
-            continue;
-        }
-        switch (shortcut.action) {
-            case ShortcutActionKeyboard:
-                shortcut.keyboard.reserved = 0;
-                break;
-            case ShortcutActionConsumer:
-                shortcut.consumer.reserved = 0;
-                break;
-            default:
-                // Firmware actions do not consume the payload bytes.
-                memset(shortcut.payload, 0, sizeof(shortcut.payload));
-                break;
-        }
+        shortcut_normalize(shortcut);
     }
 }
 
@@ -242,6 +222,16 @@ Config_body& get_config() {
 
 Button& get_button() {
     return storage.button;
+}
+
+const uint8_t *active_button_remap() {
+    const uint8_t *overlay = runtime_profile_remap();
+    return overlay ? overlay : storage.button.button_remap;
+}
+
+const ButtonShortcut *active_shortcuts() {
+    const ButtonShortcut *overlay = runtime_profile_shortcuts();
+    return overlay ? overlay : storage.button.shortcuts;
 }
 
 void set_button_remap(const uint8_t *new_remap, const uint16_t len) {

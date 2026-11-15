@@ -20,7 +20,6 @@
 #include "classic/sdp_server.h"
 #include "config.h"
 #include "status_gpio.h"
-#include "fake_ds5.h"
 #include "wake.h"
 #include "usb.h"
 #include "pico/util/queue.h"
@@ -724,10 +723,10 @@ static void __not_in_flash_func(l2cap_packet_handler)(uint8_t packet_type, uint1
                     if (packet[23] == 0x44) {
                         printf("Connected DSE Controller\n");
                         is_dse = true;
-
-                        if (get_config().controller_mode == 0) {
-                            feature_data[0x20].assign(report20,report20 + sizeof(report20));
-                        }
+                        // The cache keeps the controller's own report. When the Edge
+                        // is presented as a DualSense, tud_hid_get_report_cb() answers
+                        // 0x20 with the DualSense stand-in instead, so the identity can
+                        // change at runtime without re-reading the controller.
                     } else {
                         printf("Connected DS5 Controller\n");
                         is_dse = false;

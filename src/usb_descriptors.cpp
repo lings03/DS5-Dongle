@@ -28,16 +28,38 @@
 #include "config.h"
 #include "usb_descriptors.h"
 #include "usb.h"
+#include "runtime_profile.h"
 
 #ifndef ENABLE_SERIAL
 #define ENABLE_SERIAL 0
 #endif
 
+// The identity the dongle should present: the runtime profile's override while
+// one is active, the stored controller_mode otherwise.
 bool ds_mode() {
-    if (get_config().controller_mode == 2) {
+    const uint8_t runtime_mode = runtime_profile_mode();
+    const uint8_t mode = runtime_mode != RUNTIME_MODE_NONE ? runtime_mode
+                                                           : get_config().controller_mode;
+    if (mode == 2) {
         return !is_dse;
     }
-    return get_config().controller_mode == 0;
+    return mode == 0;
+}
+
+// The identity the host was actually given. Latched when the host reads the
+// device descriptor, which starts every enumeration, so the product id, the
+// HID report descriptor (and its length in the configuration descriptor) and
+// the product string always describe the same controller even if ds_mode()
+// changes while the host is still enumerating.
+static bool presented_ds = true;
+
+bool usb_presented_ds() {
+    return presented_ds;
+}
+
+// True while the host believes it is talking to the other controller model.
+bool usb_identity_emulated() {
+    return presented_ds == is_dse;
 }
 
 enum {
@@ -128,7 +150,8 @@ tusb_desc_device_t desc_device =
 // Invoked when received GET DEVICE DESCRIPTOR
 // Application return pointer to descriptor
 uint8_t const *tud_descriptor_device_cb(void) {
-    desc_device.idProduct = ds_mode() ? 0x0CE6 : 0x0DF2;
+    presented_ds = ds_mode();
+    desc_device.idProduct = presented_ds ? 0x0CE6 : 0x0DF2;
     desc_device.iSerialNumber = get_config().enable_usb_sn ? 0x03 : 0x00;
     // USB 2.1 (so the host requests the BOS / MS OS 2.0 selective-suspend opt-in)
     // only when wake is enabled; plain USB 2.0 otherwise.
@@ -486,7 +509,7 @@ uint8_t const *tud_descriptor_configuration_cb(uint8_t index) {
     constexpr auto offset = CONFIG_DESC_LEN_BASE;
     descriptor_configuration[offset - 1] = bInterval;
     descriptor_configuration[offset - 8] = bInterval;
-    if (ds_mode()) {
+    if (presented_ds) {
         descriptor_configuration[offset - 16] = 0x51;
     }else {
         descriptor_configuration[offset - 16] = 0xC5;
@@ -988,7 +1011,7 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t itf) {
     if (!usb_keyboard_only && itf == 2) return desc_hid_report_consumer;
     if (usb_keyboard_only) return nullptr;
 #endif
-    return itf == 0 ? (ds_mode() ? desc_hid_report_ds : desc_hid_report_dse) : nullptr;
+    return itf == 0 ? (presented_ds ? desc_hid_report_ds : desc_hid_report_dse) : nullptr;
 }
 
 //--------------------------------------------------------------------+
@@ -1015,7 +1038,7 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
     (void) langid;
     size_t chr_count;
 
-    if (ds_mode()) {
+    if (presented_ds) {
         string_desc_arr[2] = "DualSense Wireless Controller";
     }else {
         string_desc_arr[2] = "DualSense Edge Wireless Controller";

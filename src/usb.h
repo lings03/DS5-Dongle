@@ -12,6 +12,11 @@ extern bool usb_reconfiguring;
 uint8_t usb_keyboard_instance();
 void usb_reconnect(bool keyboard_only);
 
+// Controller identity (usb_descriptors.cpp). true = DualSense, false = DualSense Edge.
+bool ds_mode();               // identity wanted now (stored mode or runtime override)
+bool usb_presented_ds();      // identity the host was given at the last enumeration
+bool usb_identity_emulated(); // the host sees the other model than the real controller
+
 extern uint8_t mute[2]; // 0: SPEAKER(0x02) 1: MIC(0x05)
 extern float volume[2]; // 0: SPEAKER(0x02) 1: MIC(0x05)
 

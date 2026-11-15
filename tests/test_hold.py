@@ -54,6 +54,7 @@ inline bool button_is_pressed(const USBGetStateData& s, uint8_t b) {
 struct Button { ButtonShortcut shortcuts[BUTTON_SHORTCUT_COUNT]{}; };
 inline Button config;
 inline Button& get_button() { return config; }
+inline const ButtonShortcut* active_shortcuts() { return config.shortcuts; }
 inline bool bt_disconnect() { return true; }
 inline bool usb_keyboard_only = false, usb_reconfiguring = false;
 inline bool ready = true, accept = true, mounted = true, suspended = false;

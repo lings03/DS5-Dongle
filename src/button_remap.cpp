@@ -68,19 +68,20 @@ void button_remap_apply(USBGetStateData &state_data) {
     // 然后遍历按键映射表。
     // 如果目标按键有映射，那就将目标按键的状态设置为原始按键状态
 
-    const auto &remap_table = get_button().button_remap;
+    // The stored table, or the runtime profile's while one is laid over it.
+    const uint8_t *remap_table = active_button_remap();
     const USBGetStateData state_copy = state_data;
 
     // Clear every configured physical source first. Targets are populated from
     // state_copy below, so mappings do not depend on enum order.
-    for (uint8_t i = 0; i < sizeof(remap_table); i++) {
+    for (uint8_t i = 0; i < BUTTON_REMAP_COUNT; i++) {
         if (remap_table[i] != i) {
             disable_state_value(state_data, i);
         }
     }
 
     // Button remap
-    for (uint8_t i = 0; i < sizeof(remap_table); i++) {
+    for (uint8_t i = 0; i < BUTTON_REMAP_COUNT; i++) {
         if (remap_table[i] == i || remap_table[i] == Disable) {
             continue;
         }

@@ -52,6 +52,31 @@ bool shortcut_slot_valid(const ButtonShortcut &shortcut) {
     return false;
 }
 
+void shortcut_normalize(ButtonShortcut &shortcut) {
+    if (!shortcut_slot_valid(shortcut)) {
+        // Slot enablement is represented only by trigger_a; normalize every
+        // invalid or disabled slot to one deterministic byte representation.
+        shortcut.trigger_a = BUTTON_SHORTCUT_DISABLED;
+        shortcut.trigger_b = BUTTON_SHORTCUT_DISABLED;
+        shortcut.action = ShortcutActionKeyboard;
+        shortcut.flags = 0;
+        memset(shortcut.payload, 0, sizeof(shortcut.payload));
+        return;
+    }
+    switch (shortcut.action) {
+        case ShortcutActionKeyboard:
+            shortcut.keyboard.reserved = 0;
+            break;
+        case ShortcutActionConsumer:
+            shortcut.consumer.reserved = 0;
+            break;
+        default:
+            // Firmware actions do not consume the payload bytes.
+            memset(shortcut.payload, 0, sizeof(shortcut.payload));
+            break;
+    }
+}
+
 #ifdef ENABLE_WAKE_HID
 
 static constexpr uint8_t KEYBOARD_INSTANCE = 1;
@@ -177,7 +202,7 @@ static bool same_trigger(const ButtonShortcut &a, const ButtonShortcut &b) {
 static bool has_double_tap_partner(uint8_t slot, const ButtonShortcut &shortcut) {
     for (uint8_t i = 0; i < BUTTON_SHORTCUT_COUNT; ++i) {
         if (i == slot) continue;
-        const auto &other = get_button().shortcuts[i];
+        const auto &other = active_shortcuts()[i];
         if (!shortcut_slot_valid(other)) continue;
         if (wants_double(other) && same_trigger(shortcut, other)) return true;
     }
@@ -302,7 +327,7 @@ static void process_shortcuts(const USBGetStateData &state) {
     // Chords are resolved first: a tap slot sharing one of their buttons has to
     // know whether a chord took this press before it decides anything.
     for (uint8_t i = 0; i < BUTTON_SHORTCUT_COUNT; ++i) {
-        const auto &shortcut = get_button().shortcuts[i];
+        const auto &shortcut = active_shortcuts()[i];
         if (!shortcut_slot_valid(shortcut)) continue;
         const bool engaged = trigger_engaged(state, shortcut);
         const uint16_t bit = static_cast<uint16_t>(1u << i);
@@ -348,7 +373,7 @@ static void process_shortcuts(const USBGetStateData &state) {
         const uint16_t bit = static_cast<uint16_t>(1u << i);
         if (!(valid_mask & bit)) continue;
 
-        const auto &shortcut = get_button().shortcuts[i];
+        const auto &shortcut = active_shortcuts()[i];
         // The chord wins over a lone tap on either of its buttons.
         const bool guarded = is_tap_slot(shortcut) &&
                              (chord_buttons & button_bit(shortcut.trigger_a));
@@ -374,7 +399,7 @@ static void dispatch_pending() {
     for (uint8_t i = 0; i < BUTTON_SHORTCUT_COUNT; ++i) {
         const uint16_t bit = static_cast<uint16_t>(1u << i);
         if (!(pending_mask & bit)) continue;
-        const auto &shortcut = get_button().shortcuts[i];
+        const auto &shortcut = active_shortcuts()[i];
         bool handled = false;
         switch (shortcut.action) {
             case ShortcutActionKeyboard:

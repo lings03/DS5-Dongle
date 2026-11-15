@@ -48,6 +48,9 @@ struct __attribute__((packed)) ButtonShortcut {
 };
 
 bool shortcut_slot_valid(const ButtonShortcut &shortcut);
+// Rewrites an invalid or disabled slot to the one canonical "disabled" encoding
+// and zeroes the bytes a valid slot's action does not use.
+void shortcut_normalize(ButtonShortcut &shortcut);
 
 #ifdef ENABLE_WAKE_HID
 void button_shortcut_tick(const USBGetStateData& state);

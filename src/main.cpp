@@ -26,6 +26,7 @@
 #endif
 #include "config.h"
 #include "cmd.h"
+#include "fake_ds5.h"
 #include "status_gpio.h"
 #include "pico/time.h"
 #if ENABLE_BATT_LED
@@ -190,6 +191,14 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
         return pico_cmd_get(report_id, buffer, reqlen);
     }
 
+    // Firmware info. Hosts read the controller model from this report, so a
+    // DualSense Edge presented as a DualSense answers with a DualSense's.
+    if (report_id == 0x20 && is_dse && usb_presented_ds()) {
+        const uint16_t n = sizeof(report20) < reqlen ? (uint16_t) sizeof(report20) : reqlen;
+        memcpy(buffer, report20, n);
+        return n;
+    }
+
     // Reports that must mirror the controller's live state: the DSE profile
     // slots (0x70-0x7B) and the test-command result (0x81). Hold the USB
     // control transfer while the BT GET is in flight; get_feature_data_live()
@@ -316,6 +325,15 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
     // the USB path leaves as zero (USB does not validate it, BT does).
     if (report_type == HID_REPORT_TYPE_FEATURE &&
         (report_id == 0x80 || (report_id >= 0x60 && report_id <= 0x62))) {
+        // While the host is shown the other controller model, whatever it
+        // writes here was composed for a controller that is not the one on
+        // the other end of the link. These reports reach persistent state
+        // (test commands can unlock and write calibration, 0x60-0x62 rewrite
+        // profiles), so they are dropped rather than forwarded.
+        if (usb_identity_emulated()) {
+            printf("[HID] Dropped feature 0x%02X: controller identity is emulated\n", report_id);
+            return;
+        }
         // TinyUSB owns this buffer and the BT pump can re-enter USB printf,
         // so copy it before touching anything else.
         uint8_t buf_copy[CFG_TUD_HID_EP_BUFSIZE];
@@ -426,6 +444,7 @@ int main() {
         cyw43_arch_poll();
         tud_task();
         wake_task();
+        runtime_profile_task();
         button_shortcut_task();
         audio_loop();
 #if ENABLE_DEBUG
