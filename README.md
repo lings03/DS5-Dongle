@@ -1,14 +1,49 @@
+> This repository ([lings03/DS5Dongle](https://github.com/lings03/DS5Dongle)) is a fork of
+> [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle), the original project by awalol.
+
+[中文](./README.CN.md)
+
+## Special features
+
+What this fork adds on top of the original firmware:
+
+- **Desktop client** — [lings03/ds5dongle-config-web](https://github.com/lings03/ds5dongle-config-web) is a Windows
+  app that replaces the browser page: it finds the dongle by itself (no device prompt every time), lives in the tray,
+  can start with Windows, shows the controller's battery, and notifies on connect, disconnect and low battery.
+- **Per-game controller model** — some games only recognise a plain DualSense and ignore a DualSense Edge. Setting
+  `controller_mode` fixes that permanently, for every program on every boot. This fork can instead present the
+  controller as the other model **only while a chosen game is running**; the rest of the time a DualSense is a
+  DualSense and an Edge is an Edge. Switching re-enumerates the USB device, like **Reconnect USB**.
+- **Per-game button mapping and shortcuts** — a different remap table and different shortcut slots while a chosen game
+  or application is in the foreground. The stored (global) mapping is not touched.
+- **Nothing temporary is ever saved** — these runtime profiles live in RAM only, are dropped about 30 seconds after
+  the client stops renewing them (it exited, crashed, or the PC shut down), and never survive a reboot of the dongle.
+- **Guarded writes while emulating** — while the model shown to the PC differs from the real controller (by a runtime
+  profile or by `controller_mode`), the host's test-command and Edge-profile feature reports (`0x80`, `0x60`–`0x62`)
+  are not forwarded to the controller. They can write calibration and profile data, and software that believes it is
+  talking to the other model should not be able to. Switch back to the real model before using calibration tools.
+- **Status report** — battery level, charging state, the real and the presented model are readable with one cheap
+  feature report. `python tools/config_tool.py status` prints it; `python tools/config_tool.py runtime ds5 --hold`
+  tries a runtime profile without the client.
+- **Always-current builds** — every push is built by GitHub Actions, and the repository keeps a single
+  [latest release](../../releases/latest) that is replaced by each successful build.
+
+**Versions** read `<upstream version>-lings.<N>`: the version of the original project this fork is based on, then the
+number of commits this fork is ahead of it — `v0.8.1-lings.5` is upstream `v0.8.1` plus five commits of ours. The
+firmware reports that string and the release files are named after it (`ds5-bridge-v0.8.1-lings.5.uf2`).
+
+The per-game features need this firmware together with the desktop client. Everything else keeps working with the
+original tools. Protocol details for tool authors: [docs/runtime-profile.md](docs/runtime-profile.md).
+
+---
+
 # Pico2W DualSense 5 Bridge
 
 [中文](./README.CN.md)
 
 > Turn a Raspberry Pi Pico2W (or other compatible board) into a wireless adapter for the DualSense (DS5) controller.
 
-> This repository ([lings03/DS5Dongle](https://github.com/lings03/DS5Dongle)) is a fork of
-> [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle), the original project by awalol. It tracks upstream and adds
-> [per-game profiles](#per-game-profiles) for the desktop client.
-
-***This repository only implements the core functionality of DS5Dongle — making a wireless controller appear as a wired
+***The original project only implements the core functionality of DS5Dongle — making a wireless controller appear as a wired
 connection. For additional features, please refer to [Community Fork](#Community-Fork)***
 
 ## Overview
@@ -31,9 +66,10 @@ This project enables the Raspberry Pi Pico2W (or other compatible board, e.g. th
 
 You have two options:
 
-- **Download a pre-built `.uf2`** — grab the newest
-  [Releases](../../releases) build (`ds5-bridge-<version>.uf2`; other board
-  builds are bundled in `other board.zip`; `config_tool.py` is attached there
+- **Download a pre-built `.uf2`** — grab it from the
+  [latest release](../../releases/latest) (`ds5-bridge-<version>.uf2`; the other
+  boards are `ds5-bridge-picow-<version>.uf2` and
+  `ds5-bridge-waveshare-<version>.uf2`; `config_tool.py` is attached there
   too). No tools needed.
 - **Build it yourself** — see [Build Instructions](#build-instructions)
   below (Windows users get a one-command script).
@@ -91,6 +127,10 @@ You can modify the Pico settings via the web config.
 - For release: https://ds5.awalol.eu.org
 - For development: https://ds5-dev.awalol.eu.org
 
+These pages are hosted by the original author and work with this firmware for everything except the per-game
+features above; those need the [desktop client](https://github.com/lings03/ds5dongle-config-web), which also covers
+every setting the web config has.
+
 The **Ignore volume changes** setting (`lock_volume`) has three modes:
 
 - `0`: Off.
@@ -105,29 +145,6 @@ the last accepted USB Audio values. The Windows slider may still move because
 the host can cache its requested value. Ignoring UAC changes cannot prevent a game or the
 Windows per-application mixer from attenuating audio samples before they reach
 the dongle.
-
-## Per-game profiles
-
-Some games only recognise a plain DualSense and ignore a DualSense Edge. Setting `controller_mode` to DualSense fixes
-that, but permanently: the Edge then looks like a DualSense to every program on every boot.
-
-This fork lets the desktop client ([lings03/ds5dongle-config-web](https://github.com/lings03/ds5dongle-config-web))
-apply a **runtime profile** only while a chosen game is running:
-
-- present the controller as the other model (the dongle re-enumerates, like **Reconnect USB**),
-- use a different button remap table,
-- use different shortcut slots.
-
-The stored configuration stays untouched. A runtime profile lives in RAM only, is dropped about 30 seconds after the
-client stops renewing it (it exited, crashed, or the PC shut down), and never survives a reboot of the dongle — the
-controller always falls back to its real identity and your global mapping.
-
-While the identity shown to the PC differs from the real controller (by a runtime profile or by `controller_mode`),
-the dongle no longer forwards the host's test-command and Edge-profile feature reports (`0x80`, `0x60`–`0x62`) to the
-controller. Those can write calibration and profile data, and software that believes it is talking to the other model
-should not be able to. Switch back to the real identity before using calibration tools.
-
-Protocol details for tool authors: [docs/runtime-profile.md](docs/runtime-profile.md).
 
 ## Community Fork
 
@@ -187,7 +204,7 @@ To opt out at build time, configure with `-DENABLE_BATT_LED=OFF`. Default is ON.
 ### Pico W Version
 
 Pico W only has haptics support, no speaker. You can enable Pico W firmware compilation with `-DPICO_W_BUILD=ON`, or
-download precompiled firmware from GitHub Actions.
+download `ds5-bridge-picow-<version>.uf2` from the [latest release](../../releases/latest).
 
 ### Waveshare RP2350B-Plus-W
 
@@ -199,7 +216,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --target ds5-bridge
 ```
 
-Or download precompiled firmware from GitHub Actions.
+Or download `ds5-bridge-waveshare-<version>.uf2` from the [latest release](../../releases/latest).
 
 ### USB Wake Feature
 
@@ -209,7 +226,8 @@ build. It is **disabled by default**; turn it on with the **Wake PC from sleep o
 wakeup so a controller button can wake the PC; when disabled, that interface is not enumerated. See
 [Wake-on-PS](#wake-on-ps-optional) for setup.
 
-It is recommended to read #60 and #61 before using this feature.
+It is recommended to read [awalol/DS5Dongle#60](https://github.com/awalol/DS5Dongle/issues/60) and
+[awalol/DS5Dongle#61](https://github.com/awalol/DS5Dongle/issues/61) before using this feature.
 
 ## Known Issues
 
@@ -253,7 +271,8 @@ plus the pinned Pico SDK + TinyUSB into `%USERPROFILE%\.ds5-build`, builds
 the firmware, and drops `ds5-bridge.uf2` next to the script and on your
 Desktop. It is safe to re-run; already-installed tools are skipped.
 
-Build a fork or a specific ref with `-Repo <url>` / `-Ref <branch|tag>`.
+Build a fork or a specific ref with `-Repo <url>` / `-Ref <branch|tag>`. Run standalone, the script clones the
+original project by default; pass `-Repo https://github.com/lings03/DS5Dongle.git` to build this fork.
 
 Build a variant with `-Variant debug`.
 
@@ -378,7 +397,9 @@ After enabling the toggle (then **Reconnect USB** so the interface re-enumerates
 ## Community
 
 - Join the Discord server: [Discord Server](https://discord.gg/hM4ntchGCa)
-- If you have a bug, please open an issue instead.
+- If you have a bug, please open an issue instead — in the original project,
+  [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle/issues). Problems with the features this fork adds
+  (see [Special features](#special-features)) are not the original author's to fix; please do not report them there.
 
 ## References
 
