@@ -2,6 +2,10 @@
 [English](./README.md)
 > 将 Pico2W 变成 DS5 手柄的无线适配器
 
+> 本仓库（[lings03/DS5Dongle](https://github.com/lings03/DS5Dongle)）是
+> [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle) 的分支，原项目由 awalol 开发。
+> 本分支跟随上游更新，并为桌面客户端增加了[按游戏配置](#按游戏配置)。
+
 # 功能特点
  - 支持HD震动
 
@@ -32,6 +36,27 @@
 USB Audio 查询会返回最后一次接受的 USB Audio 值。Windows 滑块可能仍会移动，因为主机
 可能缓存自己请求的值。忽略 UAC 调节无法阻止游戏或 Windows 应用音量混合器在音频到达适配器之前
 对音频采样进行衰减。
+
+# 按游戏配置
+
+部分游戏只识别普通 DualSense，不识别 DualSense Edge。把 `controller_mode` 设为 DualSense 可以解决，
+但这是永久的：之后每次开机、对每个程序，Edge 看起来都是一只 DualSense。
+
+本分支让桌面客户端（[lings03/ds5dongle-config-web](https://github.com/lings03/ds5dongle-config-web)）
+只在指定游戏运行期间套用**运行时配置**：
+
+- 把手柄呈现为另一种型号（适配器会重新枚举，和“重新连接 USB”一样）；
+- 使用另一套按键映射；
+- 使用另一套快捷键。
+
+已保存的配置不会被改动。运行时配置只存在于内存中，客户端停止续约（退出、崩溃或电脑关机）约 30 秒后自动失效，
+适配器重启后也不会保留——手柄始终会回到真实身份和全局映射。
+
+当电脑看到的型号与真实手柄不一致时（无论来自运行时配置还是 `controller_mode`），适配器不再把主机发来的
+测试命令和 Edge 配置档特性报文（`0x80`、`0x60`–`0x62`）转发给手柄。这些报文可以写入校准和配置档数据，
+不应由一个以为自己在和另一种型号通信的软件发出。使用校准工具前请先切回真实身份。
+
+协议细节见 [docs/runtime-profile.md](docs/runtime-profile.md)。
 
 ### Pico W 版本
 

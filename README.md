@@ -4,6 +4,10 @@
 
 > Turn a Raspberry Pi Pico2W (or other compatible board) into a wireless adapter for the DualSense (DS5) controller.
 
+> This repository ([lings03/DS5Dongle](https://github.com/lings03/DS5Dongle)) is a fork of
+> [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle), the original project by awalol. It tracks upstream and adds
+> [per-game profiles](#per-game-profiles) for the desktop client.
+
 ***This repository only implements the core functionality of DS5Dongle — making a wireless controller appear as a wired
 connection. For additional features, please refer to [Community Fork](#Community-Fork)***
 
@@ -101,6 +105,29 @@ the last accepted USB Audio values. The Windows slider may still move because
 the host can cache its requested value. Ignoring UAC changes cannot prevent a game or the
 Windows per-application mixer from attenuating audio samples before they reach
 the dongle.
+
+## Per-game profiles
+
+Some games only recognise a plain DualSense and ignore a DualSense Edge. Setting `controller_mode` to DualSense fixes
+that, but permanently: the Edge then looks like a DualSense to every program on every boot.
+
+This fork lets the desktop client ([lings03/ds5dongle-config-web](https://github.com/lings03/ds5dongle-config-web))
+apply a **runtime profile** only while a chosen game is running:
+
+- present the controller as the other model (the dongle re-enumerates, like **Reconnect USB**),
+- use a different button remap table,
+- use different shortcut slots.
+
+The stored configuration stays untouched. A runtime profile lives in RAM only, is dropped about 30 seconds after the
+client stops renewing it (it exited, crashed, or the PC shut down), and never survives a reboot of the dongle — the
+controller always falls back to its real identity and your global mapping.
+
+While the identity shown to the PC differs from the real controller (by a runtime profile or by `controller_mode`),
+the dongle no longer forwards the host's test-command and Edge-profile feature reports (`0x80`, `0x60`–`0x62`) to the
+controller. Those can write calibration and profile data, and software that believes it is talking to the other model
+should not be able to. Switch back to the real identity before using calibration tools.
+
+Protocol details for tool authors: [docs/runtime-profile.md](docs/runtime-profile.md).
 
 ## Community Fork
 
