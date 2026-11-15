@@ -12,6 +12,9 @@ Protocol (see src/cmd.cpp / src/config.h):
       funcid 0x02          -> persist config to flash
       funcid 0x03          -> reconnect the USB device
       funcid 0x05 + 1      -> pause shortcut output for 5s (config UI trigger capture)
+      funcid 0x40..0x44    -> runtime profile (RAM-only, leased; docs/runtime-profile.md)
+  GET feature report 0xF9 -> RSSI, audio flags and, on current firmware, link /
+                             battery / runtime profile status
 
 Config_body is a packed struct; this tool derives the binary layout from FIELDS.
 
@@ -35,6 +38,10 @@ Examples:
   python config_tool.py shortcut 9=Mute*2:Play
   python config_tool.py shortcut 1=off
   python config_tool.py fields
+  python config_tool.py status
+  python config_tool.py runtime ds5 --hold        # present as DualSense until Ctrl+C
+  python config_tool.py runtime remap square=cross --hold
+  python config_tool.py runtime clear
 """
 import argparse
 import struct
@@ -64,6 +71,18 @@ REPORT_SHORTCUT = 0xFB    # GET/SET_REPORT: shortcut slots
 FUNC_UPDATE = 0x01       # update config in RAM
 FUNC_SAVE = 0x02         # persist to flash
 FUNC_RECONNECT = 0x03    # reconnect tinyusb device
+
+# Runtime profile (src/cmd.h, docs/runtime-profile.md): RAM-only, 30 s lease.
+REPORT_STATUS = 0xF9         # GET_REPORT: RSSI + extended status
+FUNC_RUNTIME_MODE = 0x40     # [mode]: 0 DS5, 1 DSE, 0xFF none
+FUNC_RUNTIME_REMAP = 0x41    # [28-byte remap table]
+FUNC_RUNTIME_KEEPALIVE = 0x43
+FUNC_RUNTIME_CLEAR = 0x44    # [parts mask], 0 = everything
+RUNTIME_MODES = {"ds5": 0, "dse": 1, "none": 0xFF}
+RUNTIME_PARTS = ((0x01, "identity"), (0x02, "remap"), (0x04, "shortcuts"))
+RUNTIME_KEEPALIVE_INTERVAL = 5.0
+POWER_STATES = {0: "discharging", 1: "charging", 2: "full", 0x0A: "abnormal voltage",
+                0x0B: "abnormal temperature", 0x0F: "charging error"}
 
 SET_DATA_LEN = 63        # data bytes after the report id (descriptor report count 0x3F)
 FEATURE_REPORT_LEN = SET_DATA_LEN + 1  # report id + descriptor report count
@@ -819,9 +838,164 @@ def cmd_shortcut(args):
     print_shortcuts(new_shortcuts)
 
 
+def read_status(dev):
+    """Extended 0xF9 status as a dict, or None on firmware without it."""
+    try:
+        data = dev.get_feature_report(REPORT_STATUS, FEATURE_REPORT_LEN)
+    except OSError as exc:
+        sys.exit(f"Failed reading status report 0x{REPORT_STATUS:02X}: {exc}")
+    raw = bytes(data[1:]) if data and data[0] == REPORT_STATUS else bytes(data or b"")
+    if len(raw) < 12 or raw[2] == 0:
+        return None
+    return {
+        "rssi": struct.unpack("b", raw[0:1])[0],
+        "connected": bool(raw[3] & 0x01),
+        "real": "DualSense Edge" if raw[3] & 0x02 else "DualSense",
+        "presented": "DualSense Edge" if raw[3] & 0x04 else "DualSense",
+        "emulated": bool(raw[3] & 0x08),
+        "battery": raw[4],
+        "power": raw[5],
+        "plug": raw[6],
+        "runtime_mode": raw[7],
+        "runtime_parts": raw[8],
+        "lease": raw[9],
+        "generation": raw[10],
+    }
+
+
+def print_status(status):
+    if status is None:
+        print("This firmware does not report extended status (no runtime profile support).")
+        return
+    power = POWER_STATES.get(status["power"], f"unknown (0x{status['power']:X})")
+    plugs = [name for bit, name in ((0x01, "headphones"), (0x02, "mic"), (0x10, "USB power"),
+                                    (0x40, "dock")) if status["plug"] & bit]
+    parts = [name for bit, name in RUNTIME_PARTS if status["runtime_parts"] & bit]
+    mode = {0: "DualSense", 1: "DualSense Edge"}.get(status["runtime_mode"], "none")
+    print(f"  controller      = {status['real']}" + ("" if status["connected"] else " (not connected)"))
+    print(f"  presented as    = {status['presented']}" + (" (emulated)" if status["emulated"] else ""))
+    print(f"  battery         = {min(status['battery'], 10) * 10}% ({power})")
+    print(f"  plugged         = {', '.join(plugs) or 'nothing'}")
+    print(f"  rssi            = {status['rssi']} dBm")
+    print(f"  runtime identity= {mode}")
+    print(f"  runtime overlay = {', '.join(parts) or 'none'}"
+          + (f" (lease {status['lease']}s)" if parts else ""))
+    print(f"  runtime changes = {status['generation']}")
+
+
+def cmd_status(_args):
+    dev = open_device()
+    try:
+        version = read_version(dev)
+        status = read_status(dev)
+    finally:
+        dev.close()
+    if version:
+        print(f"Firmware: {version}")
+    print("Status:")
+    print_status(status)
+
+
+def send_runtime(dev, funcid, payload=b"", operation="sending runtime command"):
+    data = (bytes([funcid]) + bytes(payload)).ljust(SET_DATA_LEN, b"\x00")
+    send_feature_report(dev, data, operation)
+
+
+def reopen_device(timeout=20.0):
+    """The dongle re-enumerates when its identity changes; wait for it to return."""
+    hid = _load_hid()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        gamepads = [d for d in hid.enumerate(VID)
+                    if d["product_id"] in PIDS and is_gamepad_hid(d)]
+        if gamepads:
+            dev = hid.device()
+            try:
+                dev.open_path(gamepads[0]["path"])
+                return dev
+            except OSError:
+                pass
+        time.sleep(0.5)
+    sys.exit("The dongle did not come back after re-enumerating.")
+
+
+def cmd_runtime(args):
+    action = args.action.lower()
+    dev = open_device()
+    try:
+        if read_status(dev) is None:
+            sys.exit("This firmware has no runtime profile support; flash a current build.")
+        if action in RUNTIME_MODES:
+            send_runtime(dev, FUNC_RUNTIME_MODE, [RUNTIME_MODES[action]], "setting runtime identity")
+            print(f"Runtime identity: {action} (the dongle re-enumerates if this changes it)")
+        elif action == "remap":
+            remap = bytearray(range(BUTTON_REMAP_COUNT))
+            for token in args.assignments:
+                source, target = parse_remap_assignment(token)
+                remap[source] = target
+            send_runtime(dev, FUNC_RUNTIME_REMAP, remap, "setting runtime remap")
+            print("Runtime remap overlay set (stored remaps are untouched):")
+            print_remaps(remap)
+        elif action == "clear":
+            send_runtime(dev, FUNC_RUNTIME_CLEAR, [0], "clearing runtime profile")
+            print("Runtime profile cleared.")
+            return
+        else:
+            sys.exit(f"Unknown runtime action '{args.action}'. Use ds5, dse, none, remap or clear.")
+
+        if not args.hold:
+            print("Not renewing: the firmware drops this about 30 s from now. Use --hold to keep it.")
+            return
+        print("Holding the runtime profile; press Ctrl+C to clear it and exit.")
+        try:
+            while True:
+                time.sleep(RUNTIME_KEEPALIVE_INTERVAL)
+                # hidapi reports a vanished device either way, depending on platform.
+                try:
+                    sent = dev.send_feature_report(
+                        bytes([REPORT_SET, FUNC_RUNTIME_KEEPALIVE]).ljust(FEATURE_REPORT_LEN, b"\x00"))
+                except (OSError, ValueError):
+                    sent = -1
+                if sent is not None and sent < 0:
+                    dev.close()
+                    dev = reopen_device()
+        except KeyboardInterrupt:
+            pass
+        try:
+            send_runtime(dev, FUNC_RUNTIME_CLEAR, [0], "clearing runtime profile")
+        except SystemExit:
+            dev.close()
+            dev = reopen_device()
+            send_runtime(dev, FUNC_RUNTIME_CLEAR, [0], "clearing runtime profile")
+        print("Runtime profile cleared.")
+    finally:
+        dev.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Read and modify ds5dongle config over USB HID.")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("status", help="print controller link, battery and runtime profile status"
+                   ).set_defaults(func=cmd_status)
+
+    p_runtime = sub.add_parser(
+        "runtime",
+        help="apply a temporary (RAM-only, leased) identity or remap overlay",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Actions:
+  ds5 | dse | none        present the controller as that model (none = stored setting)
+  remap source=target...  lay a remap table over the stored one
+  clear                   drop the whole runtime profile
+
+Nothing here is saved to flash. Without --hold the firmware drops the profile
+about 30 seconds later; with --hold this tool keeps renewing it until Ctrl+C.""",
+    )
+    p_runtime.add_argument("action", metavar="action")
+    p_runtime.add_argument("assignments", nargs="*", metavar="source=target")
+    p_runtime.add_argument("--hold", action="store_true",
+                           help="keep renewing the lease until Ctrl+C, then clear")
+    p_runtime.set_defaults(func=cmd_runtime)
 
     sub.add_parser("get", help="read and print the current config").set_defaults(func=cmd_get)
     sub.add_parser("fields", help="list configurable fields and ranges").set_defaults(func=cmd_fields)
