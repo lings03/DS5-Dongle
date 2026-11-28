@@ -241,6 +241,15 @@ powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
 `%USERPROFILE%\.ds5-build`，编译固件，并把 `ds5-bridge.uf2` 放到脚本旁边和你的桌面上。脚本可以重复运行；
 已安装的工具会被跳过。
 
+要让多个项目共用编译器和 SDK，可把 `DS5_TOOLS_HOME` 设为
+`D:\toolchain\embedded` 等目录，或在本次运行中传入
+`-ToolsHome D:\toolchain\embedded`。命令行参数优先；两者都未设置时，
+才使用 `%USERPROFILE%\.ds5-build`。
+
+脚本优先复用 `PATH` 中的 ARM GCC 14.2.x，以及用于本机工具的 MSVC 或 MinGW。
+已有的 SDK 可通过 `-SdkPath <目录>` 或 `PICO_SDK_PATH` 指定；该目录须已包含
+指定版本的 Pico SDK 和 TinyUSB，脚本不会修改它的检出状态。
+
 用 `-Repo <url>` / `-Ref <分支|标签>` 可以编译某个分支或指定的引用。单独运行时，脚本默认克隆的是原项目；
 要编译本分支，请加上 `-Repo https://github.com/lings03/DS5Dongle.git`。
 

@@ -271,6 +271,16 @@ plus the pinned Pico SDK + TinyUSB into `%USERPROFILE%\.ds5-build`, builds
 the firmware, and drops `ds5-bridge.uf2` next to the script and on your
 Desktop. It is safe to re-run; already-installed tools are skipped.
 
+To share portable compilers and the SDK across projects, set `DS5_TOOLS_HOME`
+to a directory such as `D:\toolchain\embedded`, or pass
+`-ToolsHome D:\toolchain\embedded` for one run. The command-line option
+takes priority; `%USERPROFILE%\.ds5-build` is used only when neither is set.
+
+An ARM GCC 14.2.x compiler already on `PATH` is reused before the portable
+fallback. MSVC or MinGW on `PATH` is also reused for native tools. Select an
+existing SDK with `-SdkPath <directory>` or `PICO_SDK_PATH`; it must already
+contain the pinned Pico SDK and TinyUSB versions and is left unchanged.
+
 Build a fork or a specific ref with `-Repo <url>` / `-Ref <branch|tag>`. Run standalone, the script clones the
 original project by default; pass `-Repo https://github.com/lings03/DS5Dongle.git` to build this fork.
 

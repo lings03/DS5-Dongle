@@ -30,9 +30,18 @@
     Branch, tag or commit to build when cloned standalone. Empty = the
     repo's default branch.
 
+.PARAMETER ToolsHome
+    Shared compiler and SDK directory. Defaults to DS5_TOOLS_HOME when set,
+    otherwise %USERPROFILE%\.ds5-build.
+
+.PARAMETER SdkPath
+    Reuse an existing Pico SDK checkout with the pinned SDK and TinyUSB
+    versions. Defaults to PICO_SDK_PATH when set; otherwise ToolsHome\pico-sdk
+    is managed by this script. An explicitly selected SDK is never modified.
+
 .EXAMPLE
     # Standalone: download just this file anywhere and run it - it clones
-    # the project under %USERPROFILE%\.ds5-build and builds it.
+    # the project under ToolsHome and builds it.
     powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
 
 .EXAMPLE
@@ -52,14 +61,18 @@ param(
     # checkout). Override to build a fork.
     [string]$Repo = 'https://github.com/awalol/DS5Dongle.git',
     # Branch/tag/SHA to build when cloned standalone. Empty = default branch.
-    [string]$Ref = ''
+    [string]$Ref = '',
+    # Shared portable compiler and SDK directory. A command-line value
+    # overrides DS5_TOOLS_HOME; the legacy user directory is the fallback.
+    [string]$ToolsHome = $env:DS5_TOOLS_HOME,
+    [string]$SdkPath = $env:PICO_SDK_PATH
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 # Bump on every change so a stale download is obvious in the banner.
-$SCRIPT_REV   = '2026-10-17.1'
+$SCRIPT_REV   = '2026-11-16.1'
 
 # --- Pinned versions: keep in sync with .github/workflows/build-firmware.yml ---
 $PICO_SDK_REF = '2.3.1'
@@ -72,8 +85,13 @@ $ARM_URL      = "https://developer.arm.com/-/media/Files/downloads/gnu/$ARM_VER/
 # Portable native host compiler (WinLibs MinGW-w64 UCRT) for pioasm/picotool.
 $MINGW_URL    = 'https://github.com/brechtsanders/winlibs_mingw/releases/download/14.2.0posix-19.1.1-12.0.0-ucrt-r2/winlibs-x86_64-posix-seh-gcc-14.2.0-mingw-w64ucrt-12.0.0-r2.zip'
 
-$ToolsHome = Join-Path $env:USERPROFILE '.ds5-build'
-$SdkPath   = Join-Path $ToolsHome 'pico-sdk'
+if ([string]::IsNullOrWhiteSpace($ToolsHome)) {
+    $ToolsHome = Join-Path $env:USERPROFILE '.ds5-build'
+}
+$ToolsHome = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ToolsHome)
+$SdkPathWasProvided = -not [string]::IsNullOrWhiteSpace($SdkPath)
+if (-not $SdkPathWasProvided) { $SdkPath = Join-Path $ToolsHome 'pico-sdk' }
+$SdkPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SdkPath)
 $ArmRoot   = Join-Path $ToolsHome 'arm-gnu-toolchain'
 $ClonePath = Join-Path $ToolsHome 'DS5Dongle'
 # $RepoRoot is resolved at runtime (Resolve-RepoRoot) - either an existing
@@ -190,8 +208,21 @@ function Install-PortableArchiveTool {
     Add-SessionPath $bin
 }
 
-# --- ARM GNU toolchain (always portable: winget package is stale ~10.x) ------
+# --- ARM GNU toolchain (reuse matching PATH version before portable fallback) -
 function Ensure-ArmToolchain {
+    $pathCompiler = Get-Command 'arm-none-eabi-gcc.exe' -CommandType Application `
+        -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($pathCompiler) {
+        $installedVersion = (& $pathCompiler.Source -dumpfullversion -dumpversion 2>$null)
+        $compilerExit = $LASTEXITCODE
+        $requiredSeries = [regex]::Match($ARM_VER, '^\d+\.\d+').Value
+        if ($compilerExit -eq 0 -and $installedVersion -match ('^' + [regex]::Escape($requiredSeries) + '(\.|$)')) {
+            Add-SessionPath (Split-Path $pathCompiler.Source)
+            Ok "ARM toolchain on PATH: $($pathCompiler.Source) ($installedVersion)"
+            return
+        }
+        Warn "ARM compiler on PATH does not match $requiredSeries.x; using the pinned portable toolchain."
+    }
     $armBin = Get-ChildItem -Path $ArmRoot -Recurse -Filter 'arm-none-eabi-gcc.exe' `
         -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($armBin) {
@@ -251,6 +282,21 @@ function Ensure-HostCompiler {
 
 # --- Pico SDK 2.3.1 + TinyUSB 98741b55 (mirrors build-firmware.yml) -----------
 function Ensure-PicoSdk {
+    if ($SdkPathWasProvided) {
+        if (-not (Test-Path (Join-Path $SdkPath 'pico_sdk_init.cmake'))) {
+            Die "Selected SDK is missing pico_sdk_init.cmake: $SdkPath"
+        }
+        $selectedTag = (& git -C $SdkPath describe --tags --exact-match 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $selectedTag -ne $PICO_SDK_REF) {
+            Die "Selected SDK must be a checkout of $PICO_SDK_REF. Leaving it unchanged: $SdkPath"
+        }
+        $selectedTinyusb = (& git -C (Join-Path $SdkPath 'lib\tinyusb') rev-parse HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $selectedTinyusb -ne $TINYUSB_REF) {
+            Die "Selected SDK needs TinyUSB $TINYUSB_REF. Leaving it unchanged: $SdkPath"
+        }
+        Ok "Using existing Pico SDK without changing its checkout: $SdkPath"
+        return
+    }
     $sdkSwitched = $false
     if (-not (Test-Path (Join-Path $SdkPath 'pico_sdk_init.cmake'))) {
         Info "Cloning Pico SDK $PICO_SDK_REF..."
