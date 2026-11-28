@@ -295,6 +295,10 @@ tools/build-macos.sh
 - `Button1+Button2` —— 两个按键都按住时触发，任一按键松开后可以再次触发
 - `Button1+Button2*2` —— 需要组合键形成两次
 
+摇杆方向可以像按键一样用在任何触发方式里：`LeftStickUp`、`LeftStickDown`、`LeftStickLeft`、`LeftStickRight`，
+右摇杆同理为 `RightStick…`（简写 `LSUp`、`RSLeft` 等）。推动超过约 63% 视为按下，回到约 44% 以下视为松开，
+因此摇杆停在临界位置附近不会反复触发。
+
 如果一个按键同时设置了单击和双击动作，单击动作会延迟到 250 ms 窗口结束后才触发；否则单击会立即触发。
 
 用仓库自带的配置工具可以查看或编辑各个槽位：
@@ -304,6 +308,7 @@ python tools/config_tool.py shortcut
 python tools/config_tool.py shortcut 1=PS+Create:Win+PrintScreen
 python tools/config_tool.py shortcut 2=PS+UP:VolumeUp
 python tools/config_tool.py shortcut 3=PS+DOWN:VolumeDown
+python tools/config_tool.py shortcut 5=PS+LeftStickUp:VolumeUp
 python tools/config_tool.py shortcut 4=PS:Win+G
 python tools/config_tool.py shortcut 6=PS*2:Win+Tab
 python tools/config_tool.py shortcut 1=off
@@ -325,16 +330,54 @@ python tools/config_tool.py shortcut 1=off
 
 - 触发按键**不会被吞掉**。它们仍然会传给游戏，所以使用 **PS** 的组合键可能同时打开 Steam 界面或
   Game Bar。建议选用没有全局绑定的按键。
+- 摇杆的移动也**不会被吞掉**：使用摇杆组合键时，游戏仍会看到摇杆输入。
+- 同一个摇杆的相反方向（例如 `LeftStickUp+LeftStickDown`）无法组成组合键。
 - 两个方向键无法组成组合键，因为手柄同一时间只上报一个方向；工具会拒绝这样的组合。
 - 由于 Windows 的限制，音量动作只能调节 DualSense 的音频端点，无法调节当前选中的默认音频设备。
 
+## 触摸板鼠标（可选）
+
+DualSense 的触摸板可以控制电脑光标，没有鼠标也能操作桌面。
+
+| 手势 | 效果 |
+|---|---|
+| 单指移动 | 移动光标（快速滑动会加速） |
+| 双指移动 | 垂直和水平滚动（自然方向） |
+| 按下触摸板 | 左键；双指按下为右键。按住并移动可拖动 |
+| 轻触 | 左键；双指轻触为右键（可关闭） |
+| **PS + 按下触摸板** | 关闭或重新开启鼠标（默认开启） |
+
+启用后重新连接 USB，让系统识别鼠标：
+
+```sh
+python tools/config_tool.py set touchpad_mouse=1   # 1：鼠标 + 手柄，2：仅鼠标
+python tools/config_tool.py set touchpad_mouse_speed=10   # 1-20，默认 10
+```
+
+| 设置 | 取值 |
+|---|---|
+| `touchpad_mouse` | `0` 关闭（默认），`1` 鼠标 + 手柄，`2` 仅鼠标 |
+| `touchpad_mouse_speed` | `1`-`20` 光标速度，默认 `10` |
+| `touchpad_mouse_scroll_speed` | `1`-`20` 双指滚动速度，默认 `10` |
+| `touchpad_mouse_scroll_invert` | `0` 自然滚动（默认），`1` 传统滚动 |
+| `touchpad_mouse_tap_disable` | `0` 轻触点击（默认），`1` 只能按下点击 |
+| `touchpad_mouse_accel` | `0`-`10` 光标加速度：快速滑动时移动更远。`0` 关闭，默认 `3` |
+
+- `touchpad_mouse=1` 时触摸板输入仍会发给游戏，Steam 输入或游戏可能同时响应。
+- `touchpad_mouse=2` 在鼠标开启期间对游戏隐藏触摸板（触摸和按下）。用 PS + 按下触摸板关闭鼠标，
+  即可把触摸板还给游戏。
+- PS + 按下触摸板这个组合不会作为触摸板按下传给游戏，但 PS 键会，因此可能打开 Steam 界面或 Game Bar。
+
+鼠标是现有 Consumer Control HID 接口上的一个集合；启用它会像 `enable_keyboard` 一样暴露该接口（以及键盘接口）。
+`touchpad_mouse=0`（默认）时不会增加鼠标。
+
 ## PS 键唤醒（可选）
 
-在[网页配置](#配置)里打开 **Wake PC from sleep on PS button** 开关后，适配器会额外提供两个 HID 接口
-（一个引导键盘和一个 consumer control），并声明支持 USB 远程唤醒。主机挂起时按下手柄按键，适配器会注入一次
+在[网页配置](#配置)里打开 **Wake PC from sleep on PS button** 开关后，适配器会额外提供一个引导键盘
+HID 接口，并声明支持 USB 远程唤醒。主机挂起时按下手柄按键，适配器会注入一次
 **F15** 按键，把电脑从 **S3 睡眠**中唤醒。选择 F15 是因为它在 Windows 和应用里没有默认绑定——误触发时
-不会输入字符，也不会触发快捷键。该开关默认关闭，只有启用了唤醒或显式的 `enable_keyboard` 设置时，
-这些接口才会被枚举。
+不会输入字符，也不会触发快捷键。该开关默认关闭，只有启用了唤醒、显式的 `enable_keyboard`
+设置或触摸板鼠标时，键盘接口才会被枚举。
 
 适用范围：**仅 S3。** 不支持现代待机（S0ix）。要检查你的机器，运行 `powercfg /a`——可用睡眠状态里
 需要列出“待机 (S3)”。

@@ -407,11 +407,12 @@ keyboard one) like `enable_keyboard`. With `touchpad_mouse=0` (the default) the 
 
 ## Wake-on-PS (optional)
 
-Enabling the **Wake PC from sleep on PS button** toggle in the [web config](#configuration) makes the dongle present two
-extra HID interfaces (a boot keyboard and a consumer control) and advertise USB remote wakeup. A controller button press
+Enabling the **Wake PC from sleep on PS button** toggle in the [web config](#configuration) makes the dongle present an
+extra boot keyboard HID interface and advertise USB remote wakeup. A controller button press
 while the host is suspended then injects an **F15** keypress, waking the PC from **S3 sleep**. F15 was chosen because it
 has no default Windows or app binding — a stray fire never inserts characters or triggers shortcuts. The toggle is off by
-default, and those interfaces are only enumerated while wake or the explicit `enable_keyboard` setting is enabled.
+default, and the keyboard is only enumerated while wake, the explicit `enable_keyboard` setting or the touchpad mouse is
+enabled.
 
 Scope: **S3 only.** Modern Standby (S0ix) is not supported. To check your machine, run `powercfg /a` — you need
 "Standby (S3)" listed under available sleep states.
