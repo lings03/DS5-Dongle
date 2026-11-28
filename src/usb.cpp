@@ -11,24 +11,38 @@
 #include "wake.h"
 #include "audio.h"
 #include "pico/time.h"
+#include "hardware/watchdog.h"
 
 // USB descriptor mode: true exposes only the wake keyboard; false exposes the full device.
 bool usb_keyboard_only = false;
+// True when re-enumerated into keyboard + System Control mode to send a host sleep pulse.
+bool usb_sleep_mode = false;
 // True from deliberate USB disconnect until remount, preventing reports to stale HID interfaces.
 bool usb_reconfiguring = false;
 
 uint8_t usb_keyboard_instance() { return usb_keyboard_only ? 0 : 1; }
 
-void usb_reconnect(bool keyboard_only) {
+static void reconnect_usb(bool keyboard_only, bool sleep_mode) {
     wake_note_usb_reconnect();
     tud_disconnect();
     usb_keyboard_only = keyboard_only;
+    usb_sleep_mode = sleep_mode;
     usb_reconfiguring = true;
     extern bool spk_active;
     spk_active = false;
     set_mic_active(false);
-    sleep_ms(150);
+    watchdog_update();
+    sleep_ms(300);
+    watchdog_update();
     tud_connect();
+}
+
+void usb_reconnect(bool keyboard_only) {
+    reconnect_usb(keyboard_only, false);
+}
+
+void usb_reconnect_sleep() {
+    reconnect_usb(true, true);
 }
 
 uint8_t mute[2] = {}; // 0: SPEAKER(0x02) 1: MIC(0x05)

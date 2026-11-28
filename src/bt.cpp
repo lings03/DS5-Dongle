@@ -22,6 +22,7 @@
 #include "status_gpio.h"
 #include "wake.h"
 #include "usb.h"
+#include "button_shortcut.h"
 #include "pico/util/queue.h"
 #include "pico/time.h"
 #include "pico/platform.h"
@@ -637,7 +638,7 @@ static void __not_in_flash_func(hci_packet_handler)(uint8_t packet_type, uint16_
             // wake is on (stay on the bus so a returning controller can signal a host wake) or
             // while the host is suspended -- hiding then re-showing re-enumerates, and a USB
             // re-connect wakes a sleeping host. Defer the hide until the host is awake.
-            if (!get_config().enable_wake && !tud_suspended()) {
+            if (!get_config().enable_wake && !tud_suspended() && !host_sleep_in_progress()) {
                 tud_disconnect();
             }
 #endif
@@ -652,11 +653,6 @@ static void __not_in_flash_func(hci_packet_handler)(uint8_t packet_type, uint16_
             hid_interrupt_cid = 0;
             gpio_on_disconnect();
             wake_on_bt_disconnect();
-#if !ENABLE_SERIAL
-            if (get_config().enable_wake && !tud_suspended()) {
-                usb_reconnect(true);
-            }
-#endif
             while (queue_try_remove(&send_fifo, NULL)) {
             }
             cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, false);
@@ -732,7 +728,9 @@ static void __not_in_flash_func(l2cap_packet_handler)(uint8_t packet_type, uint1
                         is_dse = false;
                     }
 #if !ENABLE_SERIAL
-                    usb_reconnect(false);
+                    if (!wake_defer_usb_reconnect()) {
+                        usb_reconnect(false);
+                    }
 #endif
                 }
             }

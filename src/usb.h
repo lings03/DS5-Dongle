@@ -8,9 +8,11 @@
 #include <cstdint>
 
 extern bool usb_keyboard_only;
+extern bool usb_sleep_mode;
 extern bool usb_reconfiguring;
 uint8_t usb_keyboard_instance();
 void usb_reconnect(bool keyboard_only);
+void usb_reconnect_sleep();
 
 // Controller identity (usb_descriptors.cpp). true = DualSense, false = DualSense Edge.
 bool ds_mode();               // identity wanted now (stored mode or runtime override)
