@@ -18,6 +18,7 @@
 #include "runtime_profile.h"
 #include "usb.h"
 #include "utils.h"
+#include "wake.h"
 
 extern bool spk_active;
 extern USBGetStateData interrupt_in_data;
@@ -122,8 +123,8 @@ void runtime_profile_task() {
         identity_dirty = false; // changed back, or already re-enumerated
         return;
     }
-    if (!time_reached(identity_due)) {
-        return;
+    if (!time_reached(identity_due) || !wake_usb_reconnect_allowed()) {
+        return; // the host is still settling after a resume: try again later
     }
     identity_dirty = false;
     printf("[Runtime] re-enumerating as %s\n", ds_mode() ? "DualSense" : "DualSense Edge");

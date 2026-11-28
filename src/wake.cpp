@@ -291,6 +291,16 @@ bool wake_keyboard_busy() {
     return busy;
 }
 
+// With wake on, re-enumerating while the host is still waking (or while the wake
+// key is being sent) can lose the device; wake_task() holds its own mode switches
+// back the same way. Other deliberate reconnects ask here first.
+bool wake_usb_reconnect_allowed() {
+    if (!get_config().enable_wake) return true;
+    return !host_suspended && !tud_suspended() && !wake_keyboard_busy() &&
+           !host_sleep_in_progress() &&
+           (resume_at_us == 0 || time_us_64() - resume_at_us >= WAKE_RECONNECT_SETTLE_US);
+}
+
 static bool send_wake_key(bool pressed) {
     uint8_t report[8] = {0, 0, static_cast<uint8_t>(pressed ? WAKE_KEYCODE_F15 : 0)};
     return tud_hid_n_ready(WAKE_KBD_INSTANCE) &&

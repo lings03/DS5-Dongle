@@ -158,7 +158,9 @@ tusb_desc_device_t desc_device =
 // Invoked when received GET DEVICE DESCRIPTOR
 // Application return pointer to descriptor
 uint8_t const *tud_descriptor_device_cb(void) {
-    presented_ds = ds_mode();
+    // A configured host may read this again without re-enumerating; that must not
+    // move the latch away from the identity it is actually using.
+    if (!tud_mounted()) presented_ds = ds_mode();
     desc_device.idProduct = presented_ds ? 0x0CE6 : 0x0DF2;
     desc_device.iSerialNumber = get_config().enable_usb_sn ? 0x03 : 0x00;
     // USB 2.1 (so the host requests the BOS / MS OS 2.0 selective-suspend opt-in)
