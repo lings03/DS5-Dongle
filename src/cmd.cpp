@@ -13,6 +13,9 @@
 #include "button_shortcut.h"
 #include "config.h"
 #include "device/usbd.h"
+#if ENABLE_REBOOT_BOOTSEL
+#include "pico/bootrom.h"
+#endif
 #include "pico/time.h"
 #include "audio.h"
 #include "runtime_profile.h"
@@ -227,6 +230,13 @@ void pico_cmd_set(uint8_t report_id, uint8_t const *buffer, uint16_t bufsize) {
     if (bufsize == 0) {
         return;
     }
+
+#if ENABLE_REBOOT_BOOTSEL
+    if (report_id == 0xf6 && buffer[0] == PICO_CMD_REBOOT_BOOTSEL) {
+        printf("[CMD] Reboot to BOOTSEL\n");
+        reset_usb_boot(0, 0); // noreturn
+    }
+#endif
 
     if (report_id == 0xfa) {
         printf("[HID] Receive 0xfa setting button remaps\n");
