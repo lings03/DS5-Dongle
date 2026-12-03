@@ -1,4 +1,4 @@
-> 本仓库（[lings03/DS5Dongle](https://github.com/lings03/DS5Dongle)）是
+> 本仓库（[lings03/DS5-Dongle](https://github.com/lings03/DS5-Dongle)）是
 > [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle) 的分支，原项目由 awalol 开发。
 
 [English](./README.md)
@@ -7,7 +7,7 @@
 
 本分支在原固件基础上增加的内容：
 
-- **桌面客户端** —— [lings03/ds5dongle-config-web](https://github.com/lings03/ds5dongle-config-web) 是一个
+- **桌面客户端** —— [lings03/DS5-Desktop](https://github.com/lings03/DS5-Desktop) 是一个
   Windows 应用，用来替代浏览器里的配置网页：自动发现适配器（不用每次都授权设备），常驻托盘，可开机自启，
   显示手柄电量，并在连接、断开、电量不足时弹出提示。
 - **按游戏切换手柄型号** —— 部分游戏只识别普通 DualSense，不识别 DualSense Edge。把 `controller_mode`
@@ -118,7 +118,7 @@
 - 用于测试固件：https://ds5-dev.awalol.eu.org
 
 这两个页面由原作者托管，除上面提到的按游戏功能之外，都可以配合本固件使用；按游戏的功能需要
-[桌面客户端](https://github.com/lings03/ds5dongle-config-web)，网页配置里的所有设置在客户端里也都有。
+[桌面客户端](https://github.com/lings03/DS5-Desktop)，网页配置里的所有设置在客户端里也都有。
 
 **忽略音量调节**（`lock_volume`）有三种模式：
 
@@ -253,7 +253,7 @@ powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
 指定版本的 Pico SDK 和 TinyUSB，脚本不会修改它的检出状态。
 
 用 `-Repo <url>` / `-Ref <分支|标签>` 可以编译某个分支或指定的引用。单独运行时，脚本默认克隆的是原项目；
-要编译本分支，请加上 `-Repo https://github.com/lings03/DS5Dongle.git`。
+要编译本分支，请加上 `-Repo https://github.com/lings03/DS5-Dongle.git`。
 
 用 `-Variant debug` 可以编译调试版本。
 

@@ -1,4 +1,4 @@
-> This repository ([lings03/DS5Dongle](https://github.com/lings03/DS5Dongle)) is a fork of
+> This repository ([lings03/DS5-Dongle](https://github.com/lings03/DS5-Dongle)) is a fork of
 > [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle), the original project by awalol.
 
 [中文](./README.CN.md)
@@ -7,7 +7,7 @@
 
 What this fork adds on top of the original firmware:
 
-- **Desktop client** — [lings03/ds5dongle-config-web](https://github.com/lings03/ds5dongle-config-web) is a Windows
+- **Desktop client** — [lings03/DS5-Desktop](https://github.com/lings03/DS5-Desktop) is a Windows
   app that replaces the browser page: it finds the dongle by itself (no device prompt every time), lives in the tray,
   can start with Windows, shows the controller's battery, and notifies on connect, disconnect and low battery.
 - **Per-game controller model** — some games only recognise a plain DualSense and ignore a DualSense Edge. Setting
@@ -132,7 +132,7 @@ You can modify the Pico settings via the web config.
 - For development: https://ds5-dev.awalol.eu.org
 
 These pages are hosted by the original author and work with this firmware for everything except the per-game
-features above; those need the [desktop client](https://github.com/lings03/ds5dongle-config-web), which also covers
+features above; those need the [desktop client](https://github.com/lings03/DS5-Desktop), which also covers
 every setting the web config has.
 
 The **Ignore volume changes** setting (`lock_volume`) has three modes:
@@ -286,7 +286,7 @@ existing SDK with `-SdkPath <directory>` or `PICO_SDK_PATH`; it must already
 contain the pinned Pico SDK and TinyUSB versions and is left unchanged.
 
 Build a fork or a specific ref with `-Repo <url>` / `-Ref <branch|tag>`. Run standalone, the script clones the
-original project by default; pass `-Repo https://github.com/lings03/DS5Dongle.git` to build this fork.
+original project by default; pass `-Repo https://github.com/lings03/DS5-Dongle.git` to build this fork.
 
 Build a variant with `-Variant debug`.
 
