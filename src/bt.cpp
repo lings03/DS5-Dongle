@@ -823,10 +823,13 @@ static void __not_in_flash_func(l2cap_packet_handler)(uint8_t packet_type, uint1
                 bt_disconnect();
             }
         } else if (channel == hid_control_cid) {
-            if (packet[0] == 0xA3) {
+            if (size >= 2 && packet[0] == 0xA3) {
                 const uint8_t report_id = packet[1];
+                // A truncated model report cannot identify the controller.
+                // Keep it out of the cache so a later read can retry it.
+                if (report_id == 0x20 && size <= 23) return;
                 feature_data[report_id].assign(packet + 2, packet + size);
-                feature_rx_epoch[report_id]++;
+                feature_rx_epoch[report_id] = feature_rx_epoch[report_id] + 1;
 #if ENABLE_VERBOSE
                 printf("[L2CAP] Stored Feature Report 0x%02X, len=%u\n", report_id, size - 2);
                 printf("[L2CAP] HID Control data len=%u\n", size);

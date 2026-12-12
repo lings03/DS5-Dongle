@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "cmd.h"
 #include "runtime_profile.h"
 #include <cassert>
 
@@ -124,5 +125,29 @@ int main() {
     assert(runtime_profile_parts() == 0);
     assert(runtime_profile_lease_seconds() == 0);
     assert(runtime_profile_expire(false) == 0);
+
+    // The saved mode already says DS5, but USB is still mounted as Edge.
+    // Only a command report may trigger the reconnect.
+    const uint8_t reconnect[] = {PICO_CMD_RECONNECT_USB};
+    pico_cmd_set(0xf9, reconnect, sizeof(reconnect));
+    assert(reconnects == 0);
+    const uint8_t as_ds5[] = {PICO_CMD_RUNTIME_MODE, RUNTIME_MODE_DS5};
+    pico_cmd_set(0xf6, as_ds5, sizeof(as_ds5));
+    runtime_profile_task();
+    assert(reconnects == 0); // allow SET_REPORT to finish
+    suspended = true;
+    now += 60 * SECOND;
+    runtime_profile_task();
+    assert(reconnects == 0 && runtime_profile_lease_seconds() == 30);
+    suspended = false;
+    settled = false;
+    runtime_profile_task();
+    assert(reconnects == 0);
+    settled = true;
+    runtime_profile_task();
+    assert(reconnects == 1 && usb_presented_ds());
+    now += 31 * SECOND;
+    runtime_profile_task();
+    assert(runtime_profile_parts() == 0 && reconnects == 1); // same stored identity
     return 0;
 }

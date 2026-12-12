@@ -30,20 +30,20 @@ extern USBGetStateData interrupt_in_data;
 static_assert(offsetof(USBGetStateData, DeviceTimeStamp) == 48);
 constexpr size_t STATE_PLUG_OFFSET = 53;
 
-// Set when a runtime profile change flipped the identity the dongle should
-// present; runtime_profile_task() re-enumerates once it is safe to.
+// Recheck the host's identity after a runtime override changes.
 static bool identity_dirty = false;
 static absolute_time_t identity_due = nil_time;
 // Long enough for the status stage of the SET_REPORT that carried the command
 // to finish before the device drops off the bus.
 constexpr uint32_t IDENTITY_RECONNECT_DELAY_MS = 30;
 
-// Runs a runtime profile change and notes whether it flipped the identity.
+// The stored controller_mode may still be awaiting a manual USB reconnect.
+// Even an override matching that setting can differ from the mounted device.
 template<typename Change>
 static void runtime_change(Change change) {
-    const bool was_ds = ds_mode();
+    const uint8_t previous = runtime_profile_mode();
     change();
-    if (ds_mode() != was_ds) {
+    if (runtime_profile_mode() != previous) {
         identity_dirty = true;
         identity_due = make_timeout_time_ms(IDENTITY_RECONNECT_DELAY_MS);
     }
@@ -66,10 +66,9 @@ static void pico_cmd_runtime(uint8_t const *buffer, uint16_t bufsize) {
             break;
         case PICO_CMD_RUNTIME_SHORTCUTS:
             if (bufsize < 3) return;
-            // Same as a stored shortcut write: never let a press that started
-            // under the old slots finish under the new ones.
-            button_shortcut_reset();
             if (runtime_profile_set_shortcuts(buffer[1], buffer[2], buffer + 3, bufsize - 3)) {
+                // Only an accepted write replaces the active slots.
+                button_shortcut_reset();
                 printf("[Runtime] shortcut overlay set, slots %u+%u\n", buffer[1], buffer[2]);
             }
             break;
@@ -79,7 +78,7 @@ static void pico_cmd_runtime(uint8_t const *buffer, uint16_t bufsize) {
         case PICO_CMD_RUNTIME_CLEAR: {
             uint8_t parts = bufsize >= 2 ? buffer[1] : 0;
             if (parts == 0) parts = RUNTIME_PART_ALL;
-            if (parts & RUNTIME_PART_SHORTCUTS) button_shortcut_reset();
+            if ((parts & RUNTIME_PART_SHORTCUTS) && runtime_profile_shortcuts()) button_shortcut_reset();
             runtime_change([&] { runtime_profile_clear(parts); });
             printf("[Runtime] cleared parts 0x%02X\n", parts);
             break;
@@ -250,10 +249,9 @@ void pico_cmd_set(uint8_t report_id, uint8_t const *buffer, uint16_t bufsize) {
         return;
     }
 
-    // 0x01 update config in variable
-    // 0x02 write config to flash
-    // 0x03 reconnect tinyusb device;
-    if (buffer[0] == 0x01) {
+    // Only 0xF6 carries command ids. 0xF7-0xF9 are read-only reports.
+    if (report_id != 0xf6) return;
+    if (buffer[0] == PICO_CMD_UPDATE_CONFIG) {
 #if ENABLE_VERBOSE
         printf("[CMD] Enter config set func\n");
 #endif
@@ -276,7 +274,5 @@ void pico_cmd_set(uint8_t report_id, uint8_t const *buffer, uint16_t bufsize) {
             button_shortcut_start_learning();
         }
     }
-    if (report_id == 0xf6) {
-        pico_cmd_runtime(buffer, bufsize);
-    }
+    pico_cmd_runtime(buffer, bufsize);
 }

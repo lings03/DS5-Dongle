@@ -357,7 +357,32 @@ def describe_hid(devinfo):
     )
 
 
-def open_device():
+def _config_payload(dev):
+    data = dev.get_feature_report(REPORT_GET_CONFIG, FEATURE_REPORT_LEN)
+    return bytes(data[1:] if data and data[0] == REPORT_GET_CONFIG else data or b"")
+
+
+def _open_dongle(hid, gamepads, *, require_runtime):
+    # A wired controller has the same VID, PID and usage. Probe with GETs
+    # before sending any commands, including after a change of identity.
+    for info in gamepads:
+        dev = hid.device()
+        try:
+            dev.open_path(info["path"])
+        except OSError:
+            continue
+        try:
+            body = _config_payload(dev)
+            if len(body) >= 24 and 1 <= body[0] <= 31:
+                if not require_runtime or read_status(dev) is not None:
+                    return dev
+        except (OSError, ValueError):
+            pass
+        dev.close()
+    return None
+
+
+def open_device(*, require_runtime=False):
     hid = _load_hid()
     cand = [d for d in hid.enumerate(VID) if d["product_id"] in PIDS]
     if not cand:
@@ -369,8 +394,11 @@ def open_device():
         sys.exit("Found DualSense / ds5dongle HID device(s), but none were the Game Pad interface "
                  "(usage_page=0x0001, usage=0x0005). Wake adds a keyboard HID; "
                  "this tool only opens the gamepad.\n" + detail)
-    dev = hid.device()
-    dev.open_path(gamepads[0]["path"])
+    dev = _open_dongle(hid, gamepads, require_runtime=require_runtime)
+    if dev is None:
+        if require_runtime:
+            sys.exit("No accessible DS5Dongle with runtime profile support. Check the firmware and USB connection.")
+        sys.exit("No accessible DS5Dongle returned a valid config report (0xF7).")
     return dev
 
 
@@ -379,12 +407,11 @@ def read_config(dev):
     # The config body is shorter than the descriptor report count, so read the
     # full report and unpack only Config_body.
     try:
-        data = dev.get_feature_report(REPORT_GET_CONFIG, FEATURE_REPORT_LEN)
+        raw_body = _config_payload(dev)
     except OSError as exc:
         sys.exit(f"Failed reading config report 0x{REPORT_GET_CONFIG:02X}: {exc}")
-    if not data:
+    if not raw_body:
         sys.exit("Empty response reading config (report 0xF7). Is the firmware current?")
-    raw_body = bytes(data[1:]) if data[0] == REPORT_GET_CONFIG else bytes(data)
     if len(raw_body) < 24:
         sys.exit(f"Short config read: got {len(raw_body)} bytes, expected at least 24.")
     # If reading from older firmware that lacks newer fields (e.g. sleep_on_dock), pad with 0
@@ -887,11 +914,10 @@ def cmd_shortcut(args):
 
 def read_status(dev):
     """Extended 0xF9 status as a dict, or None on firmware without it."""
-    try:
-        data = dev.get_feature_report(REPORT_STATUS, FEATURE_REPORT_LEN)
-    except OSError as exc:
-        sys.exit(f"Failed reading status report 0x{REPORT_STATUS:02X}: {exc}")
-    raw = bytes(data[1:]) if data and data[0] == REPORT_STATUS else bytes(data or b"")
+    raw = bytes(dev.get_feature_report(REPORT_STATUS, FEATURE_REPORT_LEN) or b"")
+    # RSSI -7 is also 0xF9. A prefixed report has audio flags at index 2.
+    if len(raw) >= 3 and raw[0] == REPORT_STATUS and (raw[2] == 0 or raw[2] & 0x80):
+        raw = raw[1:]
     if len(raw) < 12 or raw[2] == 0:
         return None
     return {
@@ -921,9 +947,11 @@ def print_status(status):
     mode = {0: "DualSense", 1: "DualSense Edge"}.get(status["runtime_mode"], "none")
     print(f"  controller      = {status['real']}" + ("" if status["connected"] else " (not connected)"))
     print(f"  presented as    = {status['presented']}" + (" (emulated)" if status["emulated"] else ""))
-    print(f"  battery         = {min(status['battery'], 10) * 10}% ({power})")
-    print(f"  plugged         = {', '.join(plugs) or 'nothing'}")
-    print(f"  rssi            = {status['rssi']} dBm")
+    if status["connected"]:
+        percent = 100 if status["power"] == 2 else min(status["battery"], 10) * 10
+        print(f"  battery         = {percent}% ({power})")
+        print(f"  plugged         = {', '.join(plugs) or 'nothing'}")
+        print(f"  rssi            = {status['rssi']} dBm")
     print(f"  runtime identity= {mode}")
     print(f"  runtime overlay = {', '.join(parts) or 'none'}"
           + (f" (lease {status['lease']}s)" if parts else ""))
@@ -935,6 +963,8 @@ def cmd_status(_args):
     try:
         version = read_version(dev)
         status = read_status(dev)
+    except OSError as exc:
+        sys.exit(f"Failed reading status report 0x{REPORT_STATUS:02X}: {exc}")
     finally:
         dev.close()
     if version:
@@ -955,23 +985,17 @@ def reopen_device(timeout=20.0):
     while time.monotonic() < deadline:
         gamepads = [d for d in hid.enumerate(VID)
                     if d["product_id"] in PIDS and is_gamepad_hid(d)]
-        if gamepads:
-            dev = hid.device()
-            try:
-                dev.open_path(gamepads[0]["path"])
-                return dev
-            except OSError:
-                pass
+        dev = _open_dongle(hid, gamepads, require_runtime=True)
+        if dev is not None:
+            return dev
         time.sleep(0.5)
     sys.exit("The dongle did not come back after re-enumerating.")
 
 
 def cmd_runtime(args):
     action = args.action.lower()
-    dev = open_device()
+    dev = open_device(require_runtime=True)
     try:
-        if read_status(dev) is None:
-            sys.exit("This firmware has no runtime profile support; flash a current build.")
         if action in RUNTIME_MODES:
             send_runtime(dev, FUNC_RUNTIME_MODE, [RUNTIME_MODES[action]], "setting runtime identity")
             print(f"Runtime identity: {action} (the dongle re-enumerates if this changes it)")
@@ -1003,9 +1027,10 @@ def cmd_runtime(args):
                         bytes([REPORT_SET, FUNC_RUNTIME_KEEPALIVE]).ljust(FEATURE_REPORT_LEN, b"\x00"))
                 except (OSError, ValueError):
                     sent = -1
-                if sent is not None and sent < 0:
+                if sent is not None and sent != FEATURE_REPORT_LEN:
                     dev.close()
                     dev = reopen_device()
+                    send_runtime(dev, FUNC_RUNTIME_KEEPALIVE, operation="renewing runtime profile")
         except KeyboardInterrupt:
             pass
         try:
