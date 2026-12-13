@@ -41,7 +41,7 @@ int main() {
     assert(runtime_profile_lease_seconds() == 30);
 
     // Remap: a short table is refused outright, unknown targets are unmapped.
-    uint8_t table[BUTTON_REMAP_COUNT];
+    uint8_t table[BUTTON_REPORT_SIZE]{};
     for (uint8_t i = 0; i < BUTTON_REMAP_COUNT; i++) table[i] = i;
     assert(!runtime_profile_set_remap(table, BUTTON_REMAP_COUNT - 1));
     assert(runtime_profile_remap() == nullptr);
@@ -52,6 +52,24 @@ int main() {
     const uint8_t *remap = runtime_profile_remap();
     assert(remap && remap[8] == 9 && remap[9] == Disable && remap[10] == 10 && remap[11] == 11);
     assert(runtime_profile_parts() == (RUNTIME_PART_MODE | RUNTIME_PART_REMAP));
+
+    // Extended remaps travel through 0x41 without changing the flash table.
+    table[28] = 9;
+    table[36] = TOUCHPAD_REMAP_MARKER;
+    table[37] = 12;
+    table[45] = 55;
+    table[53] = 1;
+    table[54] = STICK_REMAP_MARKER;
+    uint8_t command[BUTTON_REPORT_SIZE] = {PICO_CMD_RUNTIME_REMAP};
+    memcpy(command + 1, table, REMAP_REPORT_SIZE);
+    pico_cmd_set(0xf6, command, sizeof(command));
+    assert(remap[28] == 9 && remap[37] == 12 && remap[45] == 55 && remap[53] == 1 && has_stick_remap(remap));
+    assert(remap[46] == STICK_REMAP_THRESHOLD_DEFAULT);
+    uint8_t stored_report[REMAP_REPORT_SIZE]{};
+    assert(pico_cmd_get(0xfa, stored_report, sizeof(stored_report)) == REMAP_REPORT_SIZE);
+    assert(stored_report[28] == 0 && stored_report[37] == 0 && stored_report[53] == 0);
+    assert(runtime_profile_set_remap(table, BUTTON_REMAP_COUNT));
+    assert(remap[36] == 0 && !has_stick_remap(remap));
 
     // Shortcuts: range checks, then two writes covering all nine slots.
     ButtonShortcut slots[BUTTON_SHORTCUT_COUNT]{};

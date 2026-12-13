@@ -7,7 +7,7 @@
 
 static uint8_t mode = RUNTIME_MODE_NONE;
 static bool remap_active = false;
-static uint8_t remap[BUTTON_REMAP_COUNT];
+static uint8_t remap[REMAP_REPORT_SIZE];
 static bool shortcuts_active = false;
 static ButtonShortcut shortcuts[BUTTON_SHORTCUT_COUNT];
 static absolute_time_t lease_until = nil_time;
@@ -38,9 +38,28 @@ bool runtime_profile_set_remap(const uint8_t *table, const uint16_t len) {
     if (len < BUTTON_REMAP_COUNT) {
         return false;
     }
+    // A shorter profile inherits the missing sections from flash, never from
+    // the previous game's profile. HID padding without a marker is ignored.
+    memset(remap, 0, sizeof(remap));
     for (uint8_t i = 0; i < BUTTON_REMAP_COUNT; i++) {
         // Same rule as the stored table: an unknown target means "unmapped".
         remap[i] = table[i] > Disable ? i : table[i];
+    }
+    if (len >= TOUCHPAD_REMAP_REPORT_SIZE && table[TOUCHPAD_REMAP_REPORT_SIZE - 1] == TOUCHPAD_REMAP_MARKER) {
+        for (uint8_t i = BUTTON_REMAP_COUNT; i < TOUCHPAD_REMAP_REPORT_SIZE - 1; ++i) {
+            remap[i] = table[i] > Disable ? static_cast<uint8_t>(Disable) : table[i];
+        }
+        remap[TOUCHPAD_REMAP_REPORT_SIZE - 1] = TOUCHPAD_REMAP_MARKER;
+    }
+    if (len >= REMAP_REPORT_SIZE && has_stick_remap(table)) {
+        for (uint8_t i = TOUCHPAD_REMAP_REPORT_SIZE; i < TOUCHPAD_REMAP_REPORT_SIZE + STICK_REMAP_COUNT; ++i) {
+            remap[i] = table[i] > Disable ? static_cast<uint8_t>(Disable) : table[i];
+            const uint8_t threshold = table[i + STICK_REMAP_COUNT];
+            remap[i + STICK_REMAP_COUNT] = threshold >= STICK_REMAP_THRESHOLD_MIN && threshold <= STICK_REMAP_THRESHOLD_MAX
+                ? threshold : STICK_REMAP_THRESHOLD_DEFAULT;
+        }
+        remap[REMAP_REPORT_SIZE - 2] = table[REMAP_REPORT_SIZE - 2];
+        remap[REMAP_REPORT_SIZE - 1] = STICK_REMAP_MARKER;
     }
     remap_active = true;
     accepted();

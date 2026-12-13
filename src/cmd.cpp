@@ -61,6 +61,7 @@ static void pico_cmd_runtime(uint8_t const *buffer, uint16_t bufsize) {
             break;
         case PICO_CMD_RUNTIME_REMAP:
             if (runtime_profile_set_remap(buffer + 1, bufsize - 1)) {
+                button_remap_reset();
                 printf("[Runtime] remap overlay set\n");
             }
             break;
@@ -78,6 +79,7 @@ static void pico_cmd_runtime(uint8_t const *buffer, uint16_t bufsize) {
         case PICO_CMD_RUNTIME_CLEAR: {
             uint8_t parts = bufsize >= 2 ? buffer[1] : 0;
             if (parts == 0) parts = RUNTIME_PART_ALL;
+            if ((parts & RUNTIME_PART_REMAP) && runtime_profile_remap()) button_remap_reset();
             if ((parts & RUNTIME_PART_SHORTCUTS) && runtime_profile_shortcuts()) button_shortcut_reset();
             runtime_change([&] { runtime_profile_clear(parts); });
             printf("[Runtime] cleared parts 0x%02X\n", parts);
@@ -105,6 +107,7 @@ void runtime_profile_task() {
         const uint8_t dropped = runtime_profile_expire(hold);
         if (dropped) {
             printf("[Runtime] lease expired, dropped parts 0x%02X\n", dropped);
+            if (dropped & RUNTIME_PART_REMAP) button_remap_reset();
             if (dropped & RUNTIME_PART_SHORTCUTS) button_shortcut_reset();
         }
     });
@@ -211,9 +214,18 @@ uint16_t pico_cmd_get(uint8_t report_id, uint8_t *buffer, uint16_t reqlen) {
     }
     if (report_id == 0xfa) {
         printf("[HID] Receive 0xfa getting button remaps\n");
-        const auto len = std::min(static_cast<size_t>(BUTTON_REMAP_COUNT),
-                                  static_cast<size_t>(reqlen));
-        memcpy(buffer, get_button().button_remap, len);
+        uint8_t report[REMAP_REPORT_SIZE];
+        const auto &button = get_button();
+        memcpy(report, button.button_remap, BUTTON_REMAP_COUNT);
+        memcpy(report + BUTTON_REMAP_COUNT, button.touchpad_remap, TOUCHPAD_REMAP_COUNT);
+        report[TOUCHPAD_REMAP_REPORT_SIZE - 1] = TOUCHPAD_REMAP_MARKER;
+        const size_t stick_offset = TOUCHPAD_REMAP_REPORT_SIZE;
+        memcpy(report + stick_offset, button.stick_remap, STICK_REMAP_COUNT);
+        memcpy(report + stick_offset + STICK_REMAP_COUNT, button.stick_threshold, STICK_REMAP_COUNT);
+        report[stick_offset + 2 * STICK_REMAP_COUNT] = button.stick_hold_mask;
+        report[REMAP_REPORT_SIZE - 1] = STICK_REMAP_MARKER;
+        const auto len = std::min(sizeof(report), static_cast<size_t>(reqlen));
+        memcpy(buffer, report, len);
         return len;
     }
     if (report_id == 0xfb) {

@@ -25,7 +25,7 @@ enum : uint8_t {
     // a host companion app. Numbered from 0x40 to stay clear of the config
     // commands above. Every one of them renews the lease.
     PICO_CMD_RUNTIME_MODE = 0x40,      // buffer[1]: 0 DS5, 1 DSE, 0xFF no override
-    PICO_CMD_RUNTIME_REMAP = 0x41,     // buffer[1..28]: remap table, same layout as 0xFA
+    PICO_CMD_RUNTIME_REMAP = 0x41,     // buffer[1..]: same 28/37/55-byte layout as 0xFA
     PICO_CMD_RUNTIME_SHORTCUTS = 0x42, // buffer[1]: first slot, buffer[2]: count, then count * 7 bytes
     PICO_CMD_RUNTIME_KEEPALIVE = 0x43, // no payload
     PICO_CMD_RUNTIME_CLEAR = 0x44,     // buffer[1]: RUNTIME_PART_* mask, 0 = everything

@@ -89,6 +89,7 @@ inline Button& get_button() { return stored.button; }
 inline bool config_save() { return true; }
 inline void set_config(const uint8_t*, uint16_t) {}
 inline void set_button_remap(const uint8_t*, uint16_t) {}
+inline void button_remap_reset() {}
 inline void set_shortcut(const uint8_t*, uint16_t) {}
 inline bool usb_keyboard_only = false, usb_reconfiguring = false;
 inline bool presented_ds = false, suspended = false, settled = true;

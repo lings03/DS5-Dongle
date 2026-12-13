@@ -42,7 +42,7 @@ first time Windows sees that identity), exactly like **Reconnect USB**.
 | funcid | name | payload | effect |
 | --- | --- | --- | --- |
 | `0x40` | `RUNTIME_MODE` | `[mode]` | `0` present as DualSense, `1` as DualSense Edge, `0xFF` no override. Re-enumerates if the presented identity changes. |
-| `0x41` | `RUNTIME_REMAP` | 28 bytes | Remap table overlay, same layout as report `0xFA`. |
+| `0x41` | `RUNTIME_REMAP` | 28, 37 or 55 bytes | Remap table overlay, same layout as report `0xFA`. |
 | `0x42` | `RUNTIME_SHORTCUTS` | `[first, count, count x 7 bytes]` | Shortcut slot overlay, slot layout as report `0xFB`. At most 8 slots fit in one command, so all 9 take two. The first write starts from nine disabled slots. |
 | `0x43` | `RUNTIME_KEEPALIVE` | none | Renews the lease. |
 | `0x44` | `RUNTIME_CLEAR` | `[parts]` | Drops parts of the overlay: bit0 identity, bit1 remap, bit2 shortcuts; `0` means everything. |
@@ -53,6 +53,15 @@ unknown identity value or a short remap table is ignored.
 
 Reports `0xFA` / `0xFB` keep reading and writing the **stored** tables, so a
 config tool can edit and save the global mapping while an overlay is active.
+
+The first 28 bytes map physical buttons. Bytes 28–35 map touch and click
+in the four touchpad zones (top left, bottom left, top right, bottom right).
+Byte 36 must be `0xA1` for these mappings to apply. Bytes 37–44 map left then
+right stick directions (up, down, left, right), bytes 45–52 set thresholds
+from 10 to 100 percent, and byte 53 holds one bit per direction for hold
+instead of a 60 ms pulse. Byte 54 must be `0xA2` for stick settings to apply.
+An absent marker leaves that section under global control, including on a
+switch from a newer game profile to a legacy one.
 
 ## Status (`GET_REPORT` feature `0xF9`)
 
