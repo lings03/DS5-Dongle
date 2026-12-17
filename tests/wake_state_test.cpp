@@ -141,6 +141,51 @@ static void missing_controller_type() {
     CHECK((reconnects == std::vector<bool>{false}));
 }
 
+static constexpr uint64_t DISCONNECT_DELAY_US = 7'000'000;
+
+static void suspend_before_connect(bool enable_wake) {
+    config.enable_wake = enable_wake;
+    suspended = true;
+    tud_suspend_cb(true);
+    connect_controller();
+    tick(DISCONNECT_DELAY_US + 1);
+    CHECK(bt_connected);
+}
+
+static void connected_suspend(bool enable_wake) {
+    config.enable_wake = enable_wake;
+    tick(10000000);
+    connect_controller();
+    suspended = true;
+    tud_suspend_cb(true);
+    tick(DISCONNECT_DELAY_US - 1);
+    CHECK(bt_connected);
+    tick(1);
+    CHECK(!bt_connected);
+}
+
+static void reconnect_during_suspend() {
+    connect_controller();
+    suspended = true;
+    tud_suspend_cb(true);
+    tick(1'000'000);
+    bt_connected = false;
+    wake_on_bt_disconnect();
+    connect_controller();
+    tick(DISCONNECT_DELAY_US);
+    CHECK(bt_connected);
+}
+
+static void resume_before_disconnect() {
+    connect_controller();
+    suspended = true;
+    tud_suspend_cb(true);
+    tick(DISCONNECT_DELAY_US - 1);
+    resume();
+    tick(DISCONNECT_DELAY_US);
+    CHECK(bt_connected);
+}
+
 static void dock_sleep_mode() {
     usb_sleep_mode = true;
     dock_sleep = true;
@@ -175,6 +220,12 @@ int main(int argc, char** argv) {
     else if (scenario == "retry_full_controller") retry_full_controller();
     else if (scenario == "wait_for_controller_type") wait_for_controller_type();
     else if (scenario == "missing_controller_type") missing_controller_type();
+    else if (scenario == "preconnect_suspend_wake_off") suspend_before_connect(false);
+    else if (scenario == "preconnect_suspend_wake_on") suspend_before_connect(true);
+    else if (scenario == "connected_suspend_wake_off") connected_suspend(false);
+    else if (scenario == "connected_suspend_wake_on") connected_suspend(true);
+    else if (scenario == "reconnect_during_suspend") reconnect_during_suspend();
+    else if (scenario == "resume_before_disconnect") resume_before_disconnect();
     else if (scenario == "dock_sleep") dock_sleep_mode();
     else if (scenario == "wake_disabled") wake_disabled();
     else CHECK(false);
