@@ -165,4 +165,20 @@ int main() {
     button_shortcut_task(); assert(consumer_usage == 0 && keys[0] == 0);
     settings.enable_keyboard = true;
     button_shortcut_task(); assert(keys[0] == 0);
+
+    // A gamepad-only mount has no keyboard endpoint for the reset's all-up.
+    settings.enable_keyboard = false;
+    ready = false;
+    button_shortcut_reset();
+    tick(1u << 11); assert(disconnects == 2);
+    tick(0);
+
+    // Wake enables keyboard actions only. A disabled media double tap must
+    // not claim or delay the keyboard single tap on that same button.
+    settings.enable_wake = true;
+    ready = true;
+    button_shortcut_reset(); button_shortcut_task();
+    config.shortcuts[2].trigger_a = 9;
+    config.shortcuts[2].trigger_b = SHORTCUT_TRIGGER_DOUBLE_TAP;
+    tick(1u << 9); assert(keys[0] == 4);
 }

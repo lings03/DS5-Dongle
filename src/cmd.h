@@ -47,7 +47,12 @@ enum : uint8_t {
     PICO_STATUS_RUNTIME_PARTS = 8, // RUNTIME_PART_* bits currently active
     PICO_STATUS_RUNTIME_LEASE = 9, // seconds left on the runtime profile lease
     PICO_STATUS_RUNTIME_GEN = 10, // bumped on every accepted runtime change
-    PICO_STATUS_SIZE = 12,        // byte 11 reserved, 0
+    PICO_STATUS_FLASH = 11,       // last PICO_CMD_SAVE_TO_FLASH result, 0 until first save
+    PICO_STATUS_SIZE = 12,
+};
+enum : uint8_t {
+    PICO_FLASH_SAVED = 1,
+    PICO_FLASH_FAILED = 2,
 };
 enum : uint8_t {
     PICO_LINK_CONNECTED = 0x01,     // a controller is connected over Bluetooth

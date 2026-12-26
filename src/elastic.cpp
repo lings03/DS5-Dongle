@@ -22,12 +22,10 @@
 static constexpr uint64_t ONE_Q32 = 1ull << 32;
 static constexpr uint32_t PULLS_PER_UPDATE = 10; // one control update per 10 ms of pulls
 
-// Indices wrap at 2^32 frames. With a RING that is not a power of two the
-// ring position jumps once at that wrap, after 24.8 hours of 48 kHz audio.
 template<int CH, uint32_t RING>
 struct Elastic {
     int16_t ring[RING * CH];
-    uint32_t wr;            // frames written, wraps with the read index
+    uint32_t wr;            // frames written, rebased along with the read index
     uint64_t rd;            // read position, Q32.32 frames
     uint64_t step = ONE_Q32;
     int64_t acc_q16;
@@ -38,19 +36,36 @@ struct Elastic {
     uint16_t ti_s;          // integral time, seconds
     bool running;
 
+    void reset() {
+        wr = rd = 0;
+        step = ONE_Q32;
+        integ_q16 = 0;
+        running = false; // try_start resets the partial control interval.
+    }
+
     int64_t level_q32() const {
         return static_cast<int64_t>((static_cast<uint64_t>(wr) << 32) - rd);
     }
 
     void push(const int16_t *frames, int count) {
-        for (int i = 0; i < count; i++) {
-            memcpy(&ring[(wr % RING) * CH], frames + i * CH, CH * sizeof(int16_t));
-            wr++;
+        while (count > 0) {
+            const uint32_t pos = wr % RING;
+            const uint32_t n = std::min<uint32_t>(count, RING - pos);
+            memcpy(&ring[pos * CH], frames, n * CH * sizeof(int16_t));
+            wr += n;
+            frames += n * CH;
+            count -= n;
         }
         if (level_q32() > static_cast<int64_t>(RING - 2) << 32) {
             // The reader stalled or the writer runs far ahead: back to the target level.
             rd = static_cast<uint64_t>(wr - target) << 32;
             running = false;
+        }
+        // 6144 does not divide 2^32. Rebase by whole rings so a long
+        // recording never jumps at the 32-bit frame counter wrap.
+        if (wr >= 2 * RING) {
+            wr -= RING;
+            rd -= static_cast<uint64_t>(RING) << 32;
         }
     }
 
@@ -88,7 +103,8 @@ struct Elastic {
             const int16_t *a = &ring[(idx % RING) * CH];
             const int16_t *b = &ring[((idx + 1) % RING) * CH];
             for (int c = 0; c < CH; c++) {
-                out[n * CH + c] = static_cast<int16_t>(a[c] + (((b[c] - a[c]) * frac) >> 16));
+                // The weighted sum fits in int32_t even across opposite peaks.
+                out[n * CH + c] = static_cast<int16_t>((a[c] * (65536 - frac) + b[c] * frac) >> 16);
             }
             rd += step;
         }
@@ -104,6 +120,10 @@ struct Elastic {
 // +-1200 samples (25 ms), so the target sits at 50 ms and the loop is slow: it
 // only has to follow ppm-level drift.
 static Elastic<1, 6144> mic{.target = 2400, .kp_ppb = 100, .ti_s = 60};
+
+void mic_elastic_reset() {
+    mic.reset();
+}
 
 void __not_in_flash_func(mic_elastic_write)(const int16_t *samples, int count) {
     mic.push(samples, count);

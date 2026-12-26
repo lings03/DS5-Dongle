@@ -85,39 +85,34 @@ void button_remap_apply(USBGetStateData &state_data, uint32_t now_ms) {
     const auto *stick_targets = use_sticks ? overlay + TOUCHPAD_REMAP_REPORT_SIZE : button.stick_remap;
     const auto *thresholds = use_sticks ? stick_targets + STICK_REMAP_COUNT : button.stick_threshold;
     const auto hold_mask = use_sticks ? overlay[REMAP_REPORT_SIZE - 2] : button.stick_hold_mask;
-    const USBGetStateData state_copy = state_data;
     bool mapped_click = false;
     uint8_t touch_targets[2] = {Disable, Disable};
     for (uint8_t slot = 0; slot < 2; ++slot) {
-        const auto &finger = state_copy.Touch.Finger[slot];
+        const auto &finger = state_data.Touch.Finger[slot];
         if (finger.NotTouching) continue;
         const uint8_t zone = (finger.FingerX >= 960 ? 2 : 0) + (finger.FingerY >= 540 ? 1 : 0);
         const uint8_t click = touchpad[TOUCHPAD_ZONE_COUNT + zone];
-        if (state_copy.ButtonPad && click != Disable) {
+        if (state_data.ButtonPad && click != Disable) {
             touch_targets[slot] = click;
             mapped_click = true;
-            state_data.ButtonPad = 0;
         } else {
             touch_targets[slot] = touchpad[zone];
         }
     }
+    if (mapped_click) state_data.ButtonPad = 0;
 
-    // Clear every configured physical source first. Targets are populated from
-    // state_copy below, so mappings do not depend on enum order.
-    for (uint8_t source = 0; source < Disable; ++source) {
-        if (remap_table[source] != source) {
-            set_button_state(state_data, source, false);
-        }
-    }
-
+    // Defer presses until all physical sources have been read and cleared.
+    // This preserves swaps and many-to-one mappings in a single table scan.
+    uint8_t targets[Disable];
+    uint8_t count = 0;
     for (uint8_t source = 0; source < Disable; ++source) {
         const auto target = remap_table[source];
-        if (target == source || target == Disable || (source == ButtonPad && mapped_click)) {
-            continue;
-        }
-        if (button_is_pressed(state_copy, source)) {
-            set_button_state(state_data, target, true);
-        }
+        if (target == source || !button_is_pressed(state_data, source)) continue;
+        set_button_state(state_data, source, false);
+        if (target != Disable) targets[count++] = target;
+    }
+    for (uint8_t i = 0; i < count; ++i) {
+        set_button_state(state_data, targets[i], true);
     }
     for (const auto target : touch_targets) {
         if (target != Disable) set_button_state(state_data, target, true);
@@ -125,8 +120,8 @@ void button_remap_apply(USBGetStateData &state_data, uint32_t now_ms) {
 
     // Analog stick directions: Up, Down, Left, Right for Left (0..3) and Right (4..7).
     const uint8_t stick_axes[2][2] = {
-        {state_copy.LeftStickX, state_copy.LeftStickY},
-        {state_copy.RightStickX, state_copy.RightStickY},
+        {state_data.LeftStickX, state_data.LeftStickY},
+        {state_data.RightStickX, state_data.RightStickY},
     };
     for (uint8_t stick = 0; stick < 2; ++stick) {
         const int x = static_cast<int>(stick_axes[stick][0]) - 128;

@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <cstring>
 #include "bt.h"
-#include <queue>
 #include <unordered_map>
 #include <vector>
 #include "audio.h"
@@ -41,7 +40,6 @@
 
 using std::unordered_map;
 using std::vector;
-using std::queue;
 
 static void hci_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size);
 
@@ -141,6 +139,11 @@ bool bt_disconnect() {
 
 bool bt_is_connected() {
     return hid_interrupt_cid != 0;
+}
+
+bool bt_controller_identified() {
+    // The wake fallback may enumerate USB before the model report arrives.
+    return bt_is_connected() && feature_data.contains(0x20);
 }
 
 void bt_get_signal_strength(int8_t *rssi) {
@@ -383,6 +386,7 @@ void bt_inquiring_led() {
     if (!bt_inquiring) {
         if (led_status) {
             cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, false);
+            led_status = false;
         }
         return;
     }
@@ -664,13 +668,7 @@ static void __not_in_flash_func(hci_packet_handler)(uint8_t packet_type, uint16_
             hci_event_link_key_request_get_bd_addr(packet, addr);
             link_key_t link_key;
             link_key_type_t link_key_type;
-            bool link = gap_get_link_key_for_bd_addr(addr, link_key, &link_key_type);
-            printf("[HCI] Link key: ");
-            for (int i = 0; i < sizeof(link_key_t); i++) {
-                printf("%02X", link_key[i]);
-            }
-            printf("\n");
-            if (link) {
+            if (gap_get_link_key_for_bd_addr(addr, link_key, &link_key_type)) {
                 printf("[HCI] Link key request from %s, reply stored key type=%u\n", bd_addr_to_str(addr),
                        (unsigned int) link_key_type);
                 hci_send_cmd(&hci_link_key_request_reply, addr, link_key);
@@ -778,6 +776,8 @@ static void __not_in_flash_func(hci_packet_handler)(uint8_t packet_type, uint16_
             bt_rssi = 0;
             hid_control_cid = 0;
             hid_interrupt_cid = 0;
+            feature_data.clear();
+            is_dse = false;
             gpio_on_disconnect();
             wake_on_bt_disconnect();
             while (queue_try_remove(&send_fifo, NULL)) {
@@ -1002,17 +1002,18 @@ static void __not_in_flash_func(l2cap_packet_handler)(uint8_t packet_type, uint1
 // stack. Keeping this synchronous also guarantees ordering: the SET is on the
 // wire before the host can issue the GET that follows it.
 static bool control_send_wait(const uint8_t *data, uint16_t len, uint16_t timeout_ms) {
-    if (hid_control_cid == 0) return false;
+    const uint16_t cid = hid_control_cid;
+    if (cid == 0) return false;
 
     const absolute_time_t deadline = make_timeout_time_ms(timeout_ms);
     do {
-        if (l2cap_can_send_packet_now(hid_control_cid) &&
-            l2cap_send(hid_control_cid, const_cast<uint8_t *>(data), len) == 0) {
+        if (l2cap_can_send_packet_now(cid) &&
+            l2cap_send(cid, const_cast<uint8_t *>(data), len) == 0) {
             return true;
         }
         cyw43_arch_poll();
         tight_loop_contents();
-    } while (!time_reached(deadline));
+    } while (hid_control_cid == cid && !time_reached(deadline));
 
     return false;
 }
@@ -1040,11 +1041,11 @@ vector<uint8_t> get_feature_data(uint8_t reportId, uint16_t len) {
     // Fire-and-forget refresh for reports that change on the controller side;
     // callers that need a synchronous answer use get_feature_data_live().
     auto ret = vector<uint8_t>{};
-    const bool has_cached_report = feature_data.contains(reportId);
-    if (has_cached_report) {
-        ret = feature_data[reportId];
+    const auto it = feature_data.find(reportId);
+    if (it != feature_data.end()) {
+        ret = it->second;
     }
-    if (!has_cached_report ||
+    if (it == feature_data.end() ||
         // DSE: Set Profile Save?
         reportId == 0x63 ||
         reportId == 0x65 ||
@@ -1063,16 +1064,6 @@ vector<uint8_t> get_feature_data(uint8_t reportId, uint16_t len) {
 }
 
 vector<uint8_t> get_feature_data_live(uint8_t reportId, uint16_t timeout_ms) {
-    auto cached = vector<uint8_t>{};
-    auto it = feature_data.find(reportId);
-    if (it != feature_data.end()) {
-        cached = it->second;
-    }
-
-    if (hid_control_cid == 0) {
-        return cached;
-    }
-
     // Ask the controller for the report, then drive the BT stack until the
     // matching 0xA3 response shows up. This is the rendezvous that turns the
     // asynchronous BT reply into the synchronous USB control-transfer answer:
@@ -1082,7 +1073,7 @@ vector<uint8_t> get_feature_data_live(uint8_t reportId, uint16_t timeout_ms) {
     bool sent = false;
     uint32_t epoch = 0;
 
-    while (!time_reached(deadline)) {
+    while (hid_control_cid != 0 && !time_reached(deadline)) {
         if (!sent) {
             if (l2cap_can_send_packet_now(hid_control_cid) &&
                 l2cap_send(hid_control_cid, get_feature, sizeof(get_feature)) == 0) {
@@ -1102,8 +1093,10 @@ vector<uint8_t> get_feature_data_live(uint8_t reportId, uint16_t timeout_ms) {
         tight_loop_contents();
     }
 
-    it = feature_data.find(reportId);
-    return it != feature_data.end() ? it->second : cached;
+    // On timeout the cache still holds the previous reply for this link.
+    // A disconnect during the poll invalidates it.
+    const auto it = feature_data.find(reportId);
+    return it != feature_data.end() ? it->second : vector<uint8_t>{};
 }
 
 void set_feature_data(uint8_t reportId, uint8_t *data, uint16_t len) {
@@ -1131,6 +1124,7 @@ void set_feature_data(uint8_t reportId, uint8_t *data, uint16_t len) {
 
 void init_feature() {
     feature_data.clear();
+    is_dse = false;
     get_feature_data(0x09, 20);
     get_feature_data(0x20, 64);
     get_feature_data(0x22, 64);

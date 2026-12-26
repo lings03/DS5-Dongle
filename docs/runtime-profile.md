@@ -81,7 +81,11 @@ returns 12 bytes; byte 2 is `0` on older firmware (which returns only 2).
 | 8 | active overlay parts (same bits as `RUNTIME_CLEAR`) |
 | 9 | seconds left on the lease, `0` when no overlay is active |
 | 10 | generation counter, bumped on every accepted runtime change |
-| 11 | reserved, `0` |
+| 11 | Result of the most recent save to flash (`0xF6` command `0x02`): `0` before the first save or on older firmware, `1` verified, `2` failed. |
+
+Read the status after saving. A successful USB transfer only acknowledges the
+command. Configuration and mapping reports read RAM, so their values may match
+even if flash verification failed. A failed save can be retried.
 
 A host should renew the lease every few seconds (5 s leaves plenty of margin)
 and treat a changed generation or a zero byte 8 as "my overlay is gone, apply

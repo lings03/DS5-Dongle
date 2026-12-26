@@ -495,10 +495,7 @@ def write_config(dev, cfg, save):
     new_cfg = read_config(dev)
 
     if save:
-        save_data = bytes([FUNC_SAVE]).ljust(SET_DATA_LEN, b"\x00")
-        send_feature_report(dev, save_data, "saving config to flash")
-        # Confirm that the device still answers after the flash operation.
-        new_cfg = read_config(dev)
+        save_to_flash(dev)
     return new_cfg
 
 
@@ -506,7 +503,8 @@ def write_remap(dev, remap, save):
     send_feature_report(
         dev, bytes(remap), "updating button remaps", report_id=REPORT_REMAP
     )
-    save_button_sector(dev, save)
+    if save:
+        save_to_flash(dev)
     return read_remap(dev)
 
 
@@ -514,15 +512,20 @@ def write_shortcuts(dev, shortcuts, save):
     send_feature_report(
         dev, bytes(shortcuts), "updating shortcut slots", report_id=REPORT_SHORTCUT
     )
-    save_button_sector(dev, save)
+    if save:
+        save_to_flash(dev)
     return read_shortcuts(dev)
 
 
-def save_button_sector(dev, save):
-    if not save:
-        return
+def save_to_flash(dev):
     save_data = bytes([FUNC_SAVE]).ljust(SET_DATA_LEN, b"\x00")
-    send_feature_report(dev, save_data, "saving Button settings to flash")
+    send_feature_report(dev, save_data, "saving settings to flash")
+    try:
+        status = read_status(dev)
+    except OSError as exc:
+        sys.exit(f"Could not confirm flash save: {exc}")
+    if status and status["flash_result"] == 2:
+        sys.exit("The dongle failed to save settings to flash. Please retry.")
 
 
 def fmt_value(name, value):
@@ -961,6 +964,7 @@ def read_status(dev):
         "runtime_parts": raw[8],
         "lease": raw[9],
         "generation": raw[10],
+        "flash_result": raw[11],
     }
 
 

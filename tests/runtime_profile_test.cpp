@@ -23,6 +23,21 @@ int main() {
     assert(runtime_profile_lease_seconds() == 0);
     assert(runtime_profile_expire(false) == 0);
 
+    // HID transport can succeed while flash verification fails. A retry
+    // replaces the failure flag, independent of the runtime generation.
+    uint8_t status[PICO_STATUS_SIZE]{};
+    const uint8_t save[] = {PICO_CMD_SAVE_TO_FLASH};
+    assert(pico_cmd_get(0xf9, status, sizeof(status)) == sizeof(status));
+    assert(status[PICO_STATUS_FLASH] == 0);
+    flash_ok = false;
+    pico_cmd_set(0xf6, save, sizeof(save));
+    pico_cmd_get(0xf9, status, sizeof(status));
+    assert(status[PICO_STATUS_FLASH] == PICO_FLASH_FAILED);
+    flash_ok = true;
+    pico_cmd_set(0xf6, save, sizeof(save));
+    pico_cmd_get(0xf9, status, sizeof(status));
+    assert(status[PICO_STATUS_FLASH] == PICO_FLASH_SAVED);
+
     // A keepalive must not conjure a lease out of nothing.
     runtime_profile_keepalive();
     assert(runtime_profile_lease_seconds() == 0);

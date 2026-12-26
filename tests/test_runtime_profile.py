@@ -14,6 +14,18 @@ spec.loader.exec_module(tool)
 
 
 class RuntimeProfileTests(unittest.TestCase):
+    def test_flash_result(self):
+        dev = Mock()
+        dev.send_feature_report.return_value = None
+        with patch.object(tool.time, 'sleep'):
+            for result in (0, 1, 2):
+                dev.get_feature_report.return_value = bytes([0xF9, 0xC4, 0x80, 1]) + bytes(8) + bytes([result])
+                if result == 2:
+                    with self.assertRaisesRegex(SystemExit, 'failed to save'):
+                        tool.save_to_flash(dev)
+                else:
+                    tool.save_to_flash(dev)
+
     def test_reopen_skips_wired_controller_and_legacy_dongle(self):
         hid = Mock()
         hid.enumerate.return_value = [
@@ -86,7 +98,8 @@ inline void bt_get_signal_strength(int8_t*) {}
 inline ConfigStorage stored{};
 inline Config_body& get_config() { return stored.config.body; }
 inline Button& get_button() { return stored.button; }
-inline bool config_save() { return true; }
+inline bool flash_ok = true;
+inline bool config_save() { return flash_ok; }
 inline void set_config(const uint8_t*, uint16_t) {}
 inline void set_button_remap(const uint8_t*, uint16_t) {}
 inline void button_remap_reset() {}

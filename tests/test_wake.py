@@ -76,7 +76,8 @@ class WakeTests(unittest.TestCase):
                              "preconnect_suspend_wake_off", "preconnect_suspend_wake_on",
                              "connected_suspend_wake_off", "connected_suspend_wake_on",
                              "reconnect_during_suspend", "resume_before_disconnect",
-                             "dock_sleep", "wake_disabled"):
+                             "dock_sleep", "dock_sleep_ignored", "dock_sleep_quick_resume",
+                             "wake_disabled"):
                 with self.subTest(scenario=scenario):
                     subprocess.run([str(exe), scenario], check=True)
 

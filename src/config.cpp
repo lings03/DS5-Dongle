@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "audio.h"
 #include "bt.h"
 #include "button_shortcut.h"
 #include "button_utils.h"
@@ -272,6 +273,10 @@ static void config_save_flash_op(void *param) {
 
 bool config_save() {
     config.crc32 = calc_config_crc(storage);
+    // Retrying a save after a lost USB acknowledgement need not erase flash.
+    const auto *saved = get_xip_addr(CONFIG_FLASH_OFFSET);
+    if (memcmp(saved, &storage, sizeof(storage)) == 0) return true;
+
     alignas(4) uint8_t page[FLASH_PAGE_SIZE];
     memset(page, 0xff, sizeof(page));
     memcpy(page, &storage, sizeof(storage));
@@ -282,10 +287,8 @@ bool config_save() {
         return false;
     }
 
-    ConfigStorage verify{};
-    memcpy(&verify, get_xip_addr(CONFIG_FLASH_OFFSET), sizeof(verify));
-    const auto verify_crc32 = calc_config_crc(verify);
-    if (verify_crc32 == config.crc32) {
+    // Verify the header (including the stored CRC) as well as the payload.
+    if (memcmp(saved, page, sizeof(storage)) == 0) {
         printf("[Config] Config write flash verify success\n");
         return true;
     }
@@ -338,6 +341,7 @@ void set_config(const uint8_t *new_config, const uint16_t len) {
     gpio_on_disconnect();
 
     const auto previous = config.body.lightbar;
+    const auto previous_mic = config.body.mic_select;
     const auto previous_player_light = config.body.player_light_battery;
     const auto previous_touchpad_toggle = config.body.touchpad_mouse_toggle_button;
     const auto copy_len = len < sizeof(Config_body) ? len : sizeof(Config_body);
@@ -385,6 +389,8 @@ void set_config(const uint8_t *new_config, const uint16_t len) {
     state.MicSelect = config.body.mic_select;
     state.NoiseCancelEnable = 1;
     update_state(state);
+    // The host can keep the recording interface open across a source change.
+    if (previous_mic != config.body.mic_select) update_mic_status();
 }
 
 void set_config(const Config_body &new_config) {

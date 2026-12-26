@@ -322,6 +322,7 @@ void touchpad_mouse_tick(const USBGetStateData &state) {
 }
 
 void touchpad_mouse_task() {
+    if (!mouse_enumerated) return; // Mount resets input before enabling the mouse.
     const bool hid_available = mouse_hid_available();
     if (!hid_available || !feature_on()) reset_input();
     // The mounted mouse can still receive its final release after being disabled.

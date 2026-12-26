@@ -55,37 +55,17 @@ static PlayerLights player_lights;
 void __not_in_flash_func(interrupt_loop)() {
     if (usb_keyboard_only || usb_reconfiguring || !tud_hid_ready()) return;
 
-    // TODO: Refactor for better code reuse
-    if (get_config().polling_rate_mode != 3) {
-        USBGetStateData report = interrupt_in_data;
-        touchpad_mouse_filter_report(report);
-        button_remap_apply(report, to_ms_since_boot(get_absolute_time()));
-        if (!tud_hid_report(0x01, &report, sizeof(report))) {
-            printf("[USBHID] tud_hid_report error\n");
-        }
-        return;
-    }
+    const bool realtime = get_config().polling_rate_mode == 3;
+    if (realtime && !report_dirty) return;
 
-    bool should_send = false;
-    USBGetStateData report{};
-
-    if (report_dirty) {
-        report = interrupt_in_data;
-        report_dirty = false;
-        should_send = true;
-    }
-
-    // Only send to TinyUSB if we actually grabbed fresh data
-    if (should_send) {
-        touchpad_mouse_filter_report(report);
-        button_remap_apply(report, to_ms_since_boot(get_absolute_time()));
-        if (!tud_hid_report(0x01, &report, sizeof(report))) {
-            printf("[USBHID] tud_hid_report error\n");
-
-            // If the report failed to queue, restore the dirty flag 
-            // so we try again on the next loop iteration.
-            report_dirty = true;
-        }
+    USBGetStateData report = interrupt_in_data;
+    report_dirty = false;
+    touchpad_mouse_filter_report(report);
+    button_remap_apply(report, to_ms_since_boot(get_absolute_time()));
+    if (!tud_hid_report(0x01, &report, sizeof(report))) {
+        // Fixed-rate modes retry every poll. Real-time mode needs a fresh flag.
+        report_dirty = realtime;
+        printf("[USBHID] tud_hid_report error\n");
     }
 }
 
@@ -173,14 +153,7 @@ void __not_in_flash_func(on_bt_data)(CHANNEL_TYPE channel, uint8_t *data, uint16
             touchpad_mouse_tick(interrupt_in_data);
         }
 
-        if (get_config().polling_rate_mode != 3) {
-#if ENABLE_BATT_LED
-            battery_led_note_report();
-#endif
-            return;
-        }
-
-        report_dirty = true;
+        report_dirty = get_config().polling_rate_mode == 3;
 #if ENABLE_BATT_LED
         battery_led_note_report();
 #endif
@@ -203,10 +176,7 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
     if (usb_keyboard_only) return 0;
 #endif
     (void) itf;
-    (void) report_id;
     (void) report_type;
-    (void) buffer;
-    (void) reqlen;
 
     if (is_pico_cmd(report_id)) {
         return pico_cmd_get(report_id, buffer, reqlen);
@@ -323,12 +293,9 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
     }
 #endif
     (void) itf;
-    (void) report_id;
-    (void) report_type;
-    (void) buffer;
-    (void) bufsize;
 
     if (is_pico_cmd(report_id)) {
+        if (bufsize == 0) return;
         // TinyUSB owns this buffer. USB printf() may re-enter tud_task() and reuse it,
         // so copy the entire command before printing or processing it.
         uint8_t buf_copy[CFG_TUD_HID_EP_BUFSIZE];
@@ -353,8 +320,8 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
         // the other end of the link. These reports reach persistent state
         // (test commands can unlock and write calibration, 0x60-0x62 rewrite
         // profiles), so they are dropped rather than forwarded.
-        if (usb_identity_emulated()) {
-            printf("[HID] Dropped feature 0x%02X: controller identity is emulated\n", report_id);
+        if (!bt_controller_identified() || usb_identity_emulated()) {
+            printf("[HID] Dropped feature 0x%02X: controller identity unknown or emulated\n", report_id);
             return;
         }
         // TinyUSB owns this buffer and the BT pump can re-enter USB printf,

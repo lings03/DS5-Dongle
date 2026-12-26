@@ -256,11 +256,11 @@ static bool same_trigger(const ButtonShortcut &a, const ButtonShortcut &b) {
 
 // A single-press slot may only fire immediately when no other slot wants the
 // double press of the same trigger; otherwise it has to wait the window out.
-static bool has_double_tap_partner(uint8_t slot, const ButtonShortcut &shortcut) {
+static bool has_double_tap_partner(const ButtonShortcut *slots, uint16_t valid_mask,
+                                   const ButtonShortcut &shortcut) {
     for (uint8_t i = 0; i < BUTTON_SHORTCUT_COUNT; ++i) {
-        if (i == slot) continue;
-        const auto &other = active_shortcuts()[i];
-        if (!shortcut_slot_valid(other)) continue;
+        if (!(valid_mask & (1u << i))) continue;
+        const auto &other = slots[i];
         if (wants_double(other) && same_trigger(shortcut, other)) return true;
     }
     return false;
@@ -304,8 +304,9 @@ static bool send_consumer(const ButtonShortcut &shortcut) {
 // A "guarded" slot is a tap whose button a configured chord also uses: it cannot
 // judge a press while the button is down, because the chord's second button may
 // still arrive, so it defers every decision to the release.
-static bool tap_tick(uint8_t slot, const ButtonShortcut &shortcut, bool engaged,
-                     bool guarded, bool chord_claimed) {
+static bool tap_tick(uint8_t slot, const ButtonShortcut *slots, uint16_t valid_mask,
+                     bool engaged, bool guarded, bool chord_claimed) {
+    const auto &shortcut = slots[slot];
     const uint16_t bit = static_cast<uint16_t>(1u << slot);
     const bool edge = engaged && !(engaged_mask & bit);
     const bool want_double = wants_double(shortcut);
@@ -322,7 +323,7 @@ static bool tap_tick(uint8_t slot, const ButtonShortcut &shortcut, bool engaged,
 
     if (edge) {
         if (tap_count[slot] == 0) {
-            if (!guarded && !want_double && !has_double_tap_partner(slot, shortcut)) {
+            if (!guarded && !want_double && !has_double_tap_partner(slots, valid_mask, shortcut)) {
                 return true; // Nothing else claims the double press: fire right away.
             }
             tap_count[slot] = 1;
@@ -346,7 +347,7 @@ static bool tap_tick(uint8_t slot, const ButtonShortcut &shortcut, bool engaged,
             tap_count[slot] = 0;
             return want_double; // Two presses, and no chord came of either.
         }
-        if (!want_double && !has_double_tap_partner(slot, shortcut)) {
+        if (!want_double && !has_double_tap_partner(slots, valid_mask, shortcut)) {
             tap_count[slot] = 0;
             return true; // Released without the chord forming, and nothing wants a second press.
         }
@@ -390,8 +391,9 @@ static void update_shortcut_permissions() {
     consumer_shortcuts_enabled = consumer_enabled;
 
     // A disabled action must not replay a buffered press or finish a pending tap.
+    const auto *slots = active_shortcuts();
     for (uint8_t i = 0; i < BUTTON_SHORTCUT_COUNT; ++i) {
-        if (shortcut_action_enabled(active_shortcuts()[i].action)) continue;
+        if (shortcut_action_enabled(slots[i].action)) continue;
         const uint16_t bit = static_cast<uint16_t>(1u << i);
         pending_mask &= ~bit;
         engaged_mask &= ~bit;
@@ -409,12 +411,12 @@ static void process_shortcuts(const USBGetStateData &state) {
     uint64_t chord_held = 0; // Buttons of the chords held right now.
 
     update_stick_latch(state);
-    bool engaged_now[BUTTON_SHORTCUT_COUNT]{};
+    const auto *slots = active_shortcuts();
 
     // Chords are resolved first: a tap slot sharing one of their buttons has to
     // know whether a chord took this press before it decides anything.
     for (uint8_t i = 0; i < BUTTON_SHORTCUT_COUNT; ++i) {
-        const auto &shortcut = active_shortcuts()[i];
+        const auto &shortcut = slots[i];
         if (!shortcut_slot_valid(shortcut) || !shortcut_action_enabled(shortcut.action)) continue;
         const bool engaged = trigger_engaged(state, shortcut);
         const uint16_t bit = static_cast<uint16_t>(1u << i);
@@ -452,7 +454,6 @@ static void process_shortcuts(const USBGetStateData &state) {
             chord_buttons |= buttons;
             if (engaged) chord_held |= buttons;
         }
-        engaged_now[i] = engaged;
         if (engaged) new_engaged_mask |= bit;
     }
 
@@ -460,13 +461,13 @@ static void process_shortcuts(const USBGetStateData &state) {
         const uint16_t bit = static_cast<uint16_t>(1u << i);
         if (!(valid_mask & bit)) continue;
 
-        const auto &shortcut = active_shortcuts()[i];
+        const auto &shortcut = slots[i];
         // The chord wins over a lone tap on either of its buttons.
         const bool guarded = is_tap_slot(shortcut) &&
                              (chord_buttons & button_bit(shortcut.trigger_a));
         const bool claimed = guarded && (chord_held & button_bit(shortcut.trigger_a));
 
-        if (tap_tick(i, shortcut, engaged_now[i], guarded, claimed)) pending_mask |= bit;
+        if (tap_tick(i, slots, valid_mask, new_engaged_mask & bit, guarded, claimed)) pending_mask |= bit;
     }
     if (next_keyboard.modifiers != held_keyboard.modifiers ||
         memcmp(next_keyboard.keys, held_keyboard.keys, sizeof(next_keyboard.keys)) != 0) {
@@ -510,8 +511,11 @@ static void dispatch_pending() {
 void button_shortcut_reset() {
     held_keyboard = {};
     pulse_modifiers = pulse_key = 0;
-    keyboard_clear_pending = true;
-    keyboard_dirty = true;
+    // A gamepad-only configuration has no keyboard endpoint. Still release
+    // any keys sent before the keyboard was disabled (keys are packed first).
+    const auto &config = get_config();
+    keyboard_clear_pending = config.enable_keyboard || config.enable_wake || sent_modifiers || sent_keys[0];
+    keyboard_dirty = keyboard_clear_pending;
     consumer_clear_pending = consumer_clear_pending ||
         (release_pending && release_instance == CONSUMER_INSTANCE);
     release_pending = false;
@@ -602,19 +606,19 @@ void button_shortcut_task() {
     wake_owned_keyboard = false;
     if (consumer_clear_pending && tud_hid_n_ready(CONSUMER_INSTANCE) &&
         send_release(CONSUMER_INSTANCE)) consumer_clear_pending = false;
-    if (keyboard_clear_pending) {
-        send_keyboard_state(false);
-        return; // Keep the explicit all-up report separate from a new press.
-    }
     if (release_pending && time_reached(release_time)) {
         if (tud_hid_n_ready(release_instance) && send_release(release_instance)) {
             release_pending = false;
         }
         // A busy consumer endpoint must not delay a physical keyboard release.
     }
-    send_keyboard_state(release_pending && release_instance == KEYBOARD_INSTANCE);
+    if (keyboard_clear_pending) {
+        // A busy or absent keyboard must not block a Bluetooth disconnect.
+        if (send_keyboard_state(false)) return; // Keep all-up separate from a new key press.
+    } else {
+        send_keyboard_state(release_pending && release_instance == KEYBOARD_INSTANCE);
+    }
     dispatch_pending(); // Retry queued pulses even if Bluetooth stops reporting.
-
 }
 
 void button_shortcut_tick(const USBGetStateData &state) {

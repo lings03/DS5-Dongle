@@ -341,10 +341,14 @@ void wake_task(void) {
         WAKE_DBG("suspend debounce elapsed -> bt_disconnect()");
     }
 
-    if (!get_config().enable_wake) return;
+    // Dock sleep temporarily enumerates a keyboard even with wake disabled.
+    // Restore the gamepad if the host ignored sleep or resumed before the
+    // Bluetooth disconnect. Use the same suspend and settle gates below.
+    const bool wake_enabled = get_config().enable_wake;
+    if (!wake_enabled && !(usb_keyboard_only && bt_is_connected())) return;
 
     critical_section_enter_blocking(&wake_cs);
-    const wake_state_t s = state;
+    const wake_state_t s = wake_enabled ? state : WAKE_IDLE;
     const uint64_t entered = state_entered_us;
     critical_section_exit(&wake_cs);
 

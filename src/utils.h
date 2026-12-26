@@ -5,9 +5,8 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
-#include <iomanip>
-#include <iostream>
 
 #include "hci_cmd.h"
 #include "pico/platform/sections.h"
@@ -113,7 +112,7 @@ inline constexpr auto make_crc32_table() {
 inline constexpr std::array<uint32_t, 256> __not_in_flash("crc32_lookup_table")
 crc32_lookup_table = make_crc32_table();
 
-inline uint32_t crc32_seeded(const uint8_t *data, size_t size, const uint32_t seed) {
+inline uint32_t crc32_seeded(const uint8_t *data, std::size_t size, const uint32_t seed) {
     uint32_t crc = ~seed;
 
     while (size--) {
@@ -123,11 +122,11 @@ inline uint32_t crc32_seeded(const uint8_t *data, size_t size, const uint32_t se
     return ~crc;
 }
 
-inline uint32_t crc32(const uint8_t* data, size_t size) {
+inline uint32_t crc32(const uint8_t* data, std::size_t size) {
     return crc32_seeded(data, size, 0xEADA2D49); // 0xA2 seed
 }
 
-inline void fill_output_report_checksum(uint8_t* outputData,size_t len)
+inline void fill_output_report_checksum(uint8_t* outputData, std::size_t len)
 {
     uint32_t crc = crc32(outputData, len - 4);
     outputData[len - 4] = (crc >> 0) & 0xFF;
@@ -141,7 +140,7 @@ inline uint32_t crc32_feature(const uint8_t *data, std::size_t size) {
     return crc32_seeded(data, size, 0x2060efc3); // 0x53 seed
 }
 
-inline void fill_feature_report_checksum(uint8_t *data, const size_t len) {
+inline void fill_feature_report_checksum(uint8_t *data, const std::size_t len) {
     uint32_t crc = crc32_feature(data,len - 4);
     data[len - 4] = (crc >> 0) & 0xFF;
     data[len - 3] = (crc >> 8) & 0xFF;
@@ -414,10 +413,3 @@ struct __attribute__((packed)) SetStateData { // 47
     uint8_t reserved[16];
 // Structure ends here though on BT there is padding and a CRC, see ReportOut31
 };
-
-inline void print_hex(const uint8_t* data,size_t size) {
-    for (int i = 0; i < size; i++) {
-        std::cout << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(data[i]) << " ";
-    }
-    std::cout << std::endl;
-}

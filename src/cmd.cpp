@@ -33,6 +33,7 @@ constexpr size_t STATE_PLUG_OFFSET = 53;
 // Recheck the host's identity after a runtime override changes.
 static bool identity_dirty = false;
 static absolute_time_t identity_due = nil_time;
+static uint8_t last_flash_result = 0;
 // Long enough for the status stage of the SET_REPORT that carried the command
 // to finish before the device drops off the bus.
 constexpr uint32_t IDENTITY_RECONNECT_DELAY_MS = 30;
@@ -179,8 +180,10 @@ uint16_t pico_cmd_get(uint8_t report_id, uint8_t *buffer, uint16_t reqlen) {
         //   bit1 = controller speaker actually driven (host opened it AND speaker_select != disable)
         if (reqlen >= 2) {
             uint8_t flags = 0x80;
-            if (audio_mic_active() && get_config().mic_select != 3) flags |= 0x01;
+            if (audio_mic_active()) flags |= 0x01;
+#if !DISABLE_SPEAKER_PROC
             if (spk_active && get_config().speaker_select != 3) flags |= 0x02;
+#endif
             buffer[1] = flags;
             if (reqlen < PICO_STATUS_SIZE) {
                 return 2;
@@ -204,7 +207,7 @@ uint16_t pico_cmd_get(uint8_t report_id, uint8_t *buffer, uint16_t reqlen) {
             buffer[PICO_STATUS_RUNTIME_PARTS] = runtime_profile_parts();
             buffer[PICO_STATUS_RUNTIME_LEASE] = runtime_profile_lease_seconds();
             buffer[PICO_STATUS_RUNTIME_GEN] = runtime_profile_generation();
-            buffer[11] = 0;
+            buffer[PICO_STATUS_FLASH] = last_flash_result;
             return PICO_STATUS_SIZE;
         }
 #if ENABLE_VERBOSE
@@ -271,7 +274,7 @@ void pico_cmd_set(uint8_t report_id, uint8_t const *buffer, uint16_t bufsize) {
     }
     if (buffer[0] == PICO_CMD_SAVE_TO_FLASH) {
         printf("[CMD] Enter config save func\n");
-        config_save();
+        last_flash_result = config_save() ? PICO_FLASH_SAVED : PICO_FLASH_FAILED;
     }
     if (buffer[0] == PICO_CMD_RECONNECT_USB) {
         printf("[CMD] Enter tud reconnect func\n");

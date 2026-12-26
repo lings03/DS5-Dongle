@@ -85,4 +85,19 @@ int main() {
     assert(apply(input).DPad == None);
     input.ButtonPad = 1;
     assert(apply(input).ButtonOptions);
+
+    // Do not feed a newly mapped button back through the same table.
+    input.ButtonPad = 0;
+    input.ButtonSquare = 1;
+    button.button_remap[ButtonSquare] = ButtonCross;
+    const auto swapped = apply(input);
+    assert(swapped.ButtonCross && !swapped.ButtonSquare);
+    input.ButtonCross = 1;
+    const auto together = apply(input);
+    assert(together.ButtonCross && together.ButtonSquare);
+    button.button_remap[ButtonSquare] = button.button_remap[ButtonCross] = DPadEast;
+    button.button_remap[DPadEast] = Disable;
+    input.DPad = East;
+    const auto shared = apply(input);
+    assert(shared.DPad == East && !shared.ButtonSquare && !shared.ButtonCross);
 }

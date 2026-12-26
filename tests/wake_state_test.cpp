@@ -209,6 +209,32 @@ static void wake_disabled() {
     CHECK((reconnects == std::vector<bool>{false}));
 }
 
+static void dock_sleep_without_wake(bool quick_resume) {
+    config.enable_wake = false;
+    connect_controller();
+    usb_sleep_mode = true;
+    dock_sleep = true;
+    tud_mount_cb();
+    tick(3000000);
+    CHECK(reconnects.empty());
+    if (quick_resume) {
+        suspended = true;
+        tud_suspend_cb(false);
+        dock_sleep = false;
+        tick(3000000);
+        CHECK(reconnects.empty());
+        resume();
+        tick(1999999);
+        CHECK(reconnects.empty());
+    }
+    dock_sleep = false;
+    tick(1);
+    CHECK((reconnects == std::vector<bool>{false}));
+    tud_mount_cb();
+    tick(4000000);
+    CHECK(reconnects.size() == 1);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     wake_init();
@@ -227,6 +253,8 @@ int main(int argc, char** argv) {
     else if (scenario == "reconnect_during_suspend") reconnect_during_suspend();
     else if (scenario == "resume_before_disconnect") resume_before_disconnect();
     else if (scenario == "dock_sleep") dock_sleep_mode();
+    else if (scenario == "dock_sleep_ignored") dock_sleep_without_wake(false);
+    else if (scenario == "dock_sleep_quick_resume") dock_sleep_without_wake(true);
     else if (scenario == "wake_disabled") wake_disabled();
     else CHECK(false);
 }
