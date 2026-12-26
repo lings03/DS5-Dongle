@@ -65,8 +65,9 @@ switch from a newer game profile to a legacy one.
 
 ## Status (`GET_REPORT` feature `0xF9`)
 
-The first two bytes are the original report. Firmware with this extension
-returns 12 bytes; byte 2 is `0` on older firmware (which returns only 2).
+The first two bytes are the original report. Runtime profiles use the first
+12 bytes. Firmware with board identification returns 16 bytes when requested
+and still returns the original 12-byte prefix for a 12-byte read.
 
 | byte | meaning |
 | --- | --- |
@@ -82,6 +83,10 @@ returns 12 bytes; byte 2 is `0` on older firmware (which returns only 2).
 | 9 | seconds left on the lease, `0` when no overlay is active |
 | 10 | generation counter, bumped on every accepted runtime change |
 | 11 | Result of the most recent save to flash (`0xF6` command `0x02`): `0` before the first save or on older firmware, `1` verified, `2` failed. |
+| 12 | Firmware update extension marker `0xD5` |
+| 13 | Update extension version `1` |
+| 14 | Build target, `1` Pico W, `2` Pico 2 W, `3` Waveshare RP2350B-Plus-W |
+| 15 | Update flags, bit 0 indicates support for the tagged BOOTSEL command |
 
 Read the status after saving. A successful USB transfer only acknowledges the
 command. Configuration and mapping reports read RAM, so their values may match
@@ -90,3 +95,19 @@ even if flash verification failed. A failed save can be retried.
 A host should renew the lease every few seconds (5 s leaves plenty of margin)
 and treat a changed generation or a zero byte 8 as "my overlay is gone, apply
 it again".
+
+## Firmware update
+
+Read the version string from `0xF8` and the board separately from `0xF9`. A
+board ID identifies the SDK board used to build the running firmware. If the
+extension is missing, unknown or truncated, ask the user to verify the board.
+Pico 2 W and Waveshare share the same chip family.
+
+After checking the selected image and the board ID, a host can request
+BOOTSEL by sending `04 44 53 35 55 <board ID>` as the payload of feature
+report `0xF6` (function `0x04`, ASCII `DS5U`, one board byte, then zero padding).
+Only send this when the update marker, version, board and capability bit match.
+The marker and matching board guard against mistakes. They do not authenticate
+the host. The device waits 30 ms to let the HID transfer complete, then enters
+the ROM bootloader. The host must still check for the matching USB drive before
+writing. Development builds also accept plain `04` with zero padding.

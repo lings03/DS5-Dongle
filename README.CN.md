@@ -78,10 +78,13 @@
 3. 设备会以 USB 存储设备的形式出现
 4. 把 .uf2 固件文件拖进去
 
-> 本地开发构建（默认 `VERSION=dev`）还支持**重启进入 BOOTSEL** 的主机命令（`0xF6` 功能号 `0x04`），
-> 可以让适配器直接重启进入 BOOTSEL 模式，不需要按住实体按键。指定了版本号的构建——GitHub Actions 构建，
-> 包括本 fork 的 `-lings.N` 发布版——不包含这条命令，这些构建请改用下面的三击手势。目前的网页配置和
-> 桌面客户端都没有对应按钮，可以用 `tools/reboot_bootsel.py` 发送这条命令。
+也可以用 [DS5 Desktop](https://github.com/lings03/DS5-Desktop) 更新。先连接手柄，让桌面端识别适配器。
+新版配套固件会报告编译时选用的板型，桌面端可据此选择对应的 UF2，并让适配器自动重启进入 BOOTSEL。
+使用原版或旧版固件时，请按桌面端提示确认实际板型并手动进入 BOOTSEL。Pico 2 W 和 Waveshare
+RP2350B-Plus-W 都使用 RP2350，单凭刷机盘名称无法区分。刷写过程中不要拔掉适配器。
+
+开发者可用 `python tools/config_tool.py status` 查看板型和升级能力。新版[升级命令](docs/runtime-profile.md#firmware-update)
+会核对目标板型。仅本地开发构建（默认 `VERSION=dev`）仍接受 `tools/reboot_bootsel.py` 发送的旧式无参数命令。
 
 ### 配对手柄
 

@@ -13,9 +13,7 @@
 #include "button_shortcut.h"
 #include "config.h"
 #include "device/usbd.h"
-#if ENABLE_REBOOT_BOOTSEL
 #include "pico/bootrom.h"
-#endif
 #include "pico/time.h"
 #include "audio.h"
 #include "runtime_profile.h"
@@ -33,10 +31,23 @@ constexpr size_t STATE_PLUG_OFFSET = 53;
 // Recheck the host's identity after a runtime override changes.
 static bool identity_dirty = false;
 static absolute_time_t identity_due = nil_time;
+static absolute_time_t bootsel_due = nil_time;
 static uint8_t last_flash_result = 0;
 // Long enough for the status stage of the SET_REPORT that carried the command
 // to finish before the device drops off the bus.
-constexpr uint32_t IDENTITY_RECONNECT_DELAY_MS = 30;
+constexpr uint32_t USB_DISCONNECT_DELAY_MS = 30;
+
+// Use the SDK's board header. The RP2350 alone cannot distinguish Pico 2 W
+// from Waveshare, and custom boards must not advertise an unrelated target.
+#if defined(RASPBERRYPI_PICO_W)
+constexpr uint8_t board_id = PICO_BOARD_W;
+#elif defined(RASPBERRYPI_PICO2_W)
+constexpr uint8_t board_id = PICO_BOARD_2_W;
+#elif defined(WAVESHARE_RP2350B_PLUS_W)
+constexpr uint8_t board_id = PICO_BOARD_WAVESHARE;
+#else
+constexpr uint8_t board_id = PICO_BOARD_UNKNOWN;
+#endif
 
 // The stored controller_mode may still be awaiting a manual USB reconnect.
 // Even an override matching that setting can differ from the mounted device.
@@ -46,7 +57,7 @@ static void runtime_change(Change change) {
     change();
     if (runtime_profile_mode() != previous) {
         identity_dirty = true;
-        identity_due = make_timeout_time_ms(IDENTITY_RECONNECT_DELAY_MS);
+        identity_due = make_timeout_time_ms(USB_DISCONNECT_DELAY_MS);
     }
 }
 
@@ -92,6 +103,11 @@ static void pico_cmd_runtime(uint8_t const *buffer, uint16_t bufsize) {
 }
 
 void runtime_profile_task() {
+    if (!is_nil_time(bootsel_due)) {
+        if (time_reached(bootsel_due)) reset_usb_boot(0, 0);
+        return;
+    }
+
     // The full device is on the bus only while a controller is connected.
     const bool presented = bt_is_connected() && !usb_keyboard_only;
 
@@ -185,7 +201,7 @@ uint16_t pico_cmd_get(uint8_t report_id, uint8_t *buffer, uint16_t reqlen) {
             if (spk_active && get_config().speaker_select != 3) flags |= 0x02;
 #endif
             buffer[1] = flags;
-            if (reqlen < PICO_STATUS_SIZE) {
+            if (reqlen < PICO_STATUS_BASE_SIZE) {
                 return 2;
             }
             // Extended status (see cmd.h): controller link, battery and the
@@ -208,6 +224,13 @@ uint16_t pico_cmd_get(uint8_t report_id, uint8_t *buffer, uint16_t reqlen) {
             buffer[PICO_STATUS_RUNTIME_LEASE] = runtime_profile_lease_seconds();
             buffer[PICO_STATUS_RUNTIME_GEN] = runtime_profile_generation();
             buffer[PICO_STATUS_FLASH] = last_flash_result;
+            if (reqlen < PICO_STATUS_SIZE || board_id == PICO_BOARD_UNKNOWN) {
+                return PICO_STATUS_BASE_SIZE;
+            }
+            buffer[PICO_STATUS_UPDATE_MARKER] = 0xD5;
+            buffer[PICO_STATUS_UPDATE_VERSION] = 1;
+            buffer[PICO_STATUS_BOARD] = board_id;
+            buffer[PICO_STATUS_UPDATE_FLAGS] = PICO_UPDATE_BOOTSEL;
             return PICO_STATUS_SIZE;
         }
 #if ENABLE_VERBOSE
@@ -245,13 +268,6 @@ void pico_cmd_set(uint8_t report_id, uint8_t const *buffer, uint16_t bufsize) {
         return;
     }
 
-#if ENABLE_REBOOT_BOOTSEL
-    if (report_id == 0xf6 && buffer[0] == PICO_CMD_REBOOT_BOOTSEL) {
-        printf("[CMD] Reboot to BOOTSEL\n");
-        reset_usb_boot(0, 0); // noreturn
-    }
-#endif
-
     if (report_id == 0xfa) {
         printf("[HID] Receive 0xfa setting button remaps\n");
         set_button_remap(buffer, bufsize);
@@ -266,6 +282,17 @@ void pico_cmd_set(uint8_t report_id, uint8_t const *buffer, uint16_t bufsize) {
 
     // Only 0xF6 carries command ids. 0xF7-0xF9 are read-only reports.
     if (report_id != 0xf6) return;
+    if (buffer[0] == PICO_CMD_REBOOT_BOOTSEL) {
+        constexpr uint8_t request[] = {PICO_CMD_REBOOT_BOOTSEL, 'D', 'S', '5', 'U', board_id};
+        bool accepted = board_id != PICO_BOARD_UNKNOWN && bufsize >= sizeof(request) &&
+                        memcmp(buffer, request, sizeof(request)) == 0;
+#if ENABLE_LEGACY_BOOTSEL
+        // tools/reboot_bootsel.py sends just 0x04 with zero padding.
+        accepted |= std::all_of(buffer + 1, buffer + bufsize, [](uint8_t b) { return b == 0; });
+#endif
+        if (accepted) bootsel_due = make_timeout_time_ms(USB_DISCONNECT_DELAY_MS);
+        return;
+    }
     if (buffer[0] == PICO_CMD_UPDATE_CONFIG) {
 #if ENABLE_VERBOSE
         printf("[CMD] Enter config set func\n");

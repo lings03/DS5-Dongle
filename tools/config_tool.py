@@ -14,7 +14,7 @@ Protocol (see src/cmd.cpp / src/config.h):
       funcid 0x05 + 1      -> pause shortcut output for 5s (config UI trigger capture)
       funcid 0x40..0x44    -> runtime profile (RAM-only, leased; docs/runtime-profile.md)
   GET feature report 0xF9 -> RSSI, audio flags and, on current firmware, link /
-                             battery / runtime profile status
+                             battery / runtime profile / firmware update status
 
 Config_body is a packed struct; this tool derives the binary layout from FIELDS.
 
@@ -951,6 +951,8 @@ def read_status(dev):
         raw = raw[1:]
     if len(raw) < 12 or raw[2] == 0:
         return None
+    update = len(raw) >= 16 and raw[12:14] == b"\xd5\x01"
+    board = {1: "Pico W", 2: "Pico 2 W", 3: "Waveshare RP2350B-Plus-W"}.get(raw[14]) if update else None
     return {
         "rssi": struct.unpack("b", raw[0:1])[0],
         "connected": bool(raw[3] & 0x01),
@@ -965,6 +967,8 @@ def read_status(dev):
         "lease": raw[9],
         "generation": raw[10],
         "flash_result": raw[11],
+        "board": board,
+        "bootsel": bool(board and raw[15] & 1),
     }
 
 
@@ -977,6 +981,9 @@ def print_status(status):
                                     (0x40, "dock")) if status["plug"] & bit]
     parts = [name for bit, name in RUNTIME_PARTS if status["runtime_parts"] & bit]
     mode = {0: "DualSense", 1: "DualSense Edge"}.get(status["runtime_mode"], "none")
+    if status["board"]:
+        print(f"  build target    = {status['board']}")
+        print(f"  tagged BOOTSEL = {'supported' if status['bootsel'] else 'unavailable'}")
     print(f"  controller      = {status['real']}" + ("" if status["connected"] else " (not connected)"))
     print(f"  presented as    = {status['presented']}" + (" (emulated)" if status["emulated"] else ""))
     if status["connected"]:

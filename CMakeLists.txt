@@ -84,15 +84,14 @@ else ()
 endif ()
 
 set(VERSION "dev" CACHE STRING "Program version string")
-# The reboot-to-BOOTSEL host command is a local-development affordance. Only
-# builds using the default VERSION="dev" keep it; every explicit VERSION
-# (GitHub Actions SHA builds and release tags) leaves it out.
+# Only local builds accept the old bare reboot command. Desktop uses a
+# tagged request that includes the target board in both dev and release.
 if (VERSION STREQUAL "dev")
-        set(ENABLE_REBOOT_BOOTSEL_VALUE 1)
+        set(ENABLE_LEGACY_BOOTSEL_VALUE 1)
 else ()
-        set(ENABLE_REBOOT_BOOTSEL_VALUE 0)
+        set(ENABLE_LEGACY_BOOTSEL_VALUE 0)
 endif ()
-message(STATUS "DS5Dongle reboot-to-BOOTSEL host command: ${ENABLE_REBOOT_BOOTSEL_VALUE} (VERSION=${VERSION})")
+message(STATUS "DS5Dongle legacy BOOTSEL command: ${ENABLE_LEGACY_BOOTSEL_VALUE} (VERSION=${VERSION})")
 
 option(PICO_W_BUILD "Build for Rasberry Pi Pico W, audio is missing" OFF)
 if (PICO_W_BUILD)
@@ -313,7 +312,7 @@ target_compile_definitions(ds5-bridge PRIVATE
         PICO_FLASH_ASSUME_CORE1_SAFE=0
         WDL_RESAMPLE_TYPE=float
         ENABLE_DEBUG=${ENABLE_DEBUG_VALUE}
-        ENABLE_REBOOT_BOOTSEL=${ENABLE_REBOOT_BOOTSEL_VALUE}
+        ENABLE_LEGACY_BOOTSEL=${ENABLE_LEGACY_BOOTSEL_VALUE}
         CYW43_PIO_CLOCK_DIV_INT=${CYW43_PIO_CLOCK_DIV_VALUE}
         PICO_STDIO_USB_USE_DEFAULT_DESCRIPTORS=0
         PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE=0

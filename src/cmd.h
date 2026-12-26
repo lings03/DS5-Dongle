@@ -7,18 +7,12 @@
 
 #include <stdint.h>
 
-#ifndef ENABLE_REBOOT_BOOTSEL
-#define ENABLE_REBOOT_BOOTSEL 0
-#endif
-
 // 0xF6 funcids carried in buffer[0] after the report id.
 enum : uint8_t {
     PICO_CMD_UPDATE_CONFIG = 0x01,
     PICO_CMD_SAVE_TO_FLASH = 0x02,
     PICO_CMD_RECONNECT_USB = 0x03,
-#if ENABLE_REBOOT_BOOTSEL
-    PICO_CMD_REBOOT_BOOTSEL = 0x04, // reboot into the ROM USB bootloader
-#endif
+    PICO_CMD_REBOOT_BOOTSEL = 0x04, // "DS5U" followed by the board id
     PICO_CMD_SHORTCUT_LEARNING = 0x05, // buffer[1] != 0 starts the 5s learning window
 
     // Runtime profile (runtime_profile.h): a RAM-only, leased overlay driven by
@@ -48,8 +42,20 @@ enum : uint8_t {
     PICO_STATUS_RUNTIME_LEASE = 9, // seconds left on the runtime profile lease
     PICO_STATUS_RUNTIME_GEN = 10, // bumped on every accepted runtime change
     PICO_STATUS_FLASH = 11,       // last PICO_CMD_SAVE_TO_FLASH result, 0 until first save
-    PICO_STATUS_SIZE = 12,
+    PICO_STATUS_BASE_SIZE = 12,
+    PICO_STATUS_UPDATE_MARKER = 12,
+    PICO_STATUS_UPDATE_VERSION = 13,
+    PICO_STATUS_BOARD = 14,
+    PICO_STATUS_UPDATE_FLAGS = 15,
+    PICO_STATUS_SIZE = 16,
 };
+enum : uint8_t {
+    PICO_BOARD_UNKNOWN = 0,
+    PICO_BOARD_W = 1,
+    PICO_BOARD_2_W = 2,
+    PICO_BOARD_WAVESHARE = 3,
+};
+constexpr uint8_t PICO_UPDATE_BOOTSEL = 0x01;
 enum : uint8_t {
     PICO_FLASH_SAVED = 1,
     PICO_FLASH_FAILED = 2,
@@ -64,8 +70,7 @@ enum : uint8_t {
 void pico_cmd_set(uint8_t report_id, uint8_t const *buffer,uint16_t bufsize);
 bool is_pico_cmd(uint8_t report_id);
 uint16_t pico_cmd_get(uint8_t report_id, uint8_t *buffer, uint16_t reqlen);
-// Main-loop service for the runtime profile: lease expiry and the USB
-// re-enumeration an identity change needs.
+// Main-loop service for deferred BOOTSEL, profile expiry and USB re-enumeration.
 void runtime_profile_task();
 
 #endif //DS5_BRIDGE_CMD_H

@@ -81,12 +81,18 @@ You have two options:
 3. The device will mount as a USB storage device
 4. Drag and drop the .uf2 firmware file onto the device
 
-> Local development builds (default `VERSION=dev`) also support a **reboot-to-BOOTSEL** host command
-> (`0xF6` function `0x04`) that reboots the dongle into BOOTSEL mode without holding the physical
-> button. Builds with an explicit version — GitHub Actions builds, including this fork's
-> `-lings.N` releases — leave this command out; use the triple-click gesture below on those builds.
-> Neither the current web config nor the desktop client has a button for the command;
-> `tools/reboot_bootsel.py` sends it.
+You can also update from [DS5 Desktop](https://github.com/lings03/DS5-Desktop).
+Connect the controller first so Desktop can see the dongle. Current companion
+firmware reports its build target, letting Desktop select the matching UF2 and
+reboot the dongle into BOOTSEL. With upstream or older firmware, follow the
+prompts to confirm the board and enter BOOTSEL manually. Pico 2 W and Waveshare
+RP2350B-Plus-W both use the RP2350 and share the same boot drive name.
+Keep the dongle connected until writing finishes.
+
+Run `python tools/config_tool.py status` to inspect the build target and update
+support. The [update command](docs/runtime-profile.md#firmware-update) checks the
+target board. Only development builds (default `VERSION=dev`) still accept the
+legacy command sent by `tools/reboot_bootsel.py`.
 
 ### Pairing the Controller
 

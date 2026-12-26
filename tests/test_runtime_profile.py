@@ -53,6 +53,12 @@ class RuntimeProfileTests(unittest.TestCase):
             dev.get_feature_report.return_value = prefix + payload
             status = tool.read_status(dev)
             self.assertEqual((status['rssi'], status['power'], status['generation']), (-7, 2, 4))
+            self.assertIsNone(status['board'])
+            self.assertFalse(status['bootsel'])
+            dev.get_feature_report.return_value = prefix + payload + bytes([0xD5, 1, 3, 1])
+            status = tool.read_status(dev)
+            self.assertEqual(status['board'], "Waveshare RP2350B-Plus-W")
+            self.assertTrue(status['bootsel'])
 
     def test_firmware(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -65,7 +71,7 @@ class RuntimeProfileTests(unittest.TestCase):
             (tmp / 'pico').mkdir()
             (tmp / 'device').mkdir()
             for name in ('bt.h', 'audio.h', 'utils.h', 'usb.h', 'device/usbd.h',
-                         'tusb.h', 'wake.h', 'pico/time.h'):
+                         'tusb.h', 'wake.h', 'pico/time.h', 'pico/bootrom.h'):
                 (tmp / name).write_text('#include "platform.h"\n')
             (tmp / 'platform.h').write_text('''#pragma once
 #include <cstdint>
@@ -76,6 +82,7 @@ class RuntimeProfileTests(unittest.TestCase):
 // Microseconds, like the SDK's absolute_time_t.
 using absolute_time_t = uint64_t;
 constexpr absolute_time_t nil_time = 0;
+inline bool is_nil_time(absolute_time_t t) { return t == nil_time; }
 inline uint64_t now = 1;
 inline absolute_time_t get_absolute_time() { return now; }
 inline absolute_time_t make_timeout_time_ms(uint32_t ms) { return now + uint64_t{ms} * 1000; }
@@ -84,6 +91,9 @@ inline int64_t absolute_time_diff_us(absolute_time_t from, absolute_time_t to) {
     return static_cast<int64_t>(to - from);
 }
 #define PICO_PROGRAM_VERSION_STRING "test"
+#define RASPBERRYPI_PICO2_W
+inline unsigned bootsel_count = 0;
+inline void reset_usb_boot(uint32_t, uint32_t) { ++bootsel_count; }
 struct USBGetStateData {
     uint8_t pad[48];
     uint32_t DeviceTimeStamp;

@@ -29,6 +29,11 @@ int main() {
     const uint8_t save[] = {PICO_CMD_SAVE_TO_FLASH};
     assert(pico_cmd_get(0xf9, status, sizeof(status)) == sizeof(status));
     assert(status[PICO_STATUS_FLASH] == 0);
+    const uint8_t extension[] = {0xD5, 1, 2, 1}; // Pico 2 W, tagged BOOTSEL supported
+    assert(memcmp(status + 12, extension, sizeof(extension)) == 0);
+    uint8_t legacy[13]{};
+    assert(pico_cmd_get(0xf9, legacy, 12) == 12);
+    assert(memcmp(status, legacy, 12) == 0 && legacy[12] == 0);
     flash_ok = false;
     pico_cmd_set(0xf6, save, sizeof(save));
     pico_cmd_get(0xf9, status, sizeof(status));
@@ -182,5 +187,28 @@ int main() {
     now += 31 * SECOND;
     runtime_profile_task();
     assert(runtime_profile_parts() == 0 && reconnects == 1); // same stored identity
+
+    // A release build ignores the dev shortcut, malformed requests and
+    // commands targeting another board, even on padded HID writes.
+    const uint8_t bare[63] = {0x04};
+    uint8_t update[63] = {0x04, 'D', 'S', '5', 'U', 2};
+    pico_cmd_set(0xf6, bare, sizeof(bare));
+    pico_cmd_set(0xf9, update, sizeof(update));
+    pico_cmd_set(0xf6, update, 5);
+    update[5] = 3;
+    pico_cmd_set(0xf6, update, sizeof(update));
+    update[5] = 2;
+    update[4] = 'X';
+    pico_cmd_set(0xf6, update, sizeof(update));
+    now += SECOND;
+    runtime_profile_task();
+    assert(bootsel_count == 0);
+    update[4] = 'U';
+    pico_cmd_set(0xf6, update, sizeof(update));
+    runtime_profile_task();
+    assert(bootsel_count == 0); // don't interrupt the SET_REPORT transaction
+    now += 30000;
+    runtime_profile_task();
+    assert(bootsel_count == 1);
     return 0;
 }
