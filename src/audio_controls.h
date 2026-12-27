@@ -61,6 +61,11 @@ public:
         return headset ? 0x16 : 0x13;
     }
 
+    uint8_t playback_percent(const Config_body &cfg, bool headset) const {
+        if (cfg.speaker_select == 3) return 0;
+        return speaker_block(cfg.speaker_select, headset) == 0x13 ? cfg.speaker_scale : 100;
+    }
+
 private:
     // AudioControl and MuteControl flank MuteLightMode in both DS5 and Edge.
     static constexpr auto control_offset = offsetof(SetStateData, MuteLightMode) - 1;

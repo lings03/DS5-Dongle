@@ -145,19 +145,27 @@ You can modify the Pico settings via the web config.
 - For release: https://ds5.awalol.eu.org
 - For development: https://ds5-dev.awalol.eu.org
 
-These pages are hosted by the original author and work with this firmware for everything except the per-game
-features above; those need the [desktop client](https://github.com/lings03/DS5-Desktop), which also covers
-every setting the web config has.
+These pages are hosted by the original author and cover shared settings. Use the
+[desktop client](https://github.com/lings03/DS5-Desktop) for this fork's game profiles and built-in speaker volume.
 
 With **Audio output** (`speaker_select`) set to Auto, the dongle follows explicit requests from the game
 or OS for the built-in speaker or stereo headphones. It still uses jack detection when no route is set
 or when the host requests mono headphones or split output. A manual output selection takes priority.
 
+**Built-in speaker volume** (`speaker_scale`) applies across games. The default 100% leaves the signal unchanged.
+0% silences only the built-in speaker. If a game sets the controller to maximum volume, try 30% in **Dongle →
+Audio** and select **Apply & save**, or run `python tools/config_tool.py set speaker_scale=30`. No USB reconnect
+is needed. This setting is unavailable on haptics-only Pico W builds.
+
+The dongle scales PCM before Opus encoding. Headphones, haptics, microphone and Windows volume stay unchanged.
+**Speaker boost** (`speaker_gain`) separately controls the controller's preamp. Auto lets the game set it.
+You can keep **Ignore volume changes** on Windows volume (UAC) and still let the game set volume and unmute over HID.
+
 The **Ignore volume changes** setting (`lock_volume`) has three modes:
 
 - `0`: Off.
 - `1`: Game/software — ignore volume and mute changes in HID output reports.
-  System USB Audio controls remain available.
+  System USB Audio controls remain available. This may prevent some games from using the controller's built-in speaker.
 - `2`: UAC (system volume) — ignore volume and mute changes through USB Audio,
   including Windows device volume. Game/software HID controls remain available.
 

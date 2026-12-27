@@ -22,7 +22,7 @@ Requires: pip install hidapi
 
 Examples:
   python config_tool.py get
-  python config_tool.py set speaker_volume=90 enable_wake=1
+  python config_tool.py set speaker_scale=50
   python config_tool.py set haptics_gain=1.5 --no-save
   python config_tool.py remap
   python config_tool.py remap square=cross l1=disable
@@ -280,7 +280,7 @@ KIND_TO_CODE = {"u8": "B", "float": "f"}
 FIELDS = [
     ("config_version",     "u8",    lambda v: True,              "config schema version (read-only, managed by firmware)"),
     ("haptics_gain",       "float", lambda v: 1.0 <= v <= 2.0,   "[1.0, 2.0]"),
-    ("speaker_volume",     "u8",    lambda v: 0 <= v <= 127,     "[0, 127]"),
+    ("speaker_volume",     "u8",    lambda v: 0 <= v <= 127,     "[0, 127] legacy, unused (use speaker_scale)"),
     ("headset_volume",     "u8",    lambda v: 0 <= v <= 127,     "[0, 127]"),
     ("speaker_gain",       "u8",    lambda v: 0 <= v <= 7,       "[0, 7]"),
     ("inactive_time",      "u8",    lambda v: 0 <= v <= 60,      "[0, 60] minutes (0 disable)"),
@@ -315,6 +315,7 @@ FIELDS = [
     ("touchpad_mouse_toggle_button","u8",
      lambda v: 0 <= v < BUTTON_COUNT and v != BUTTON_NAME_TO_ID["pad"],
      "ButtonId held with touchpad click to toggle mouse (20=PS/Home default, 27=Disable; 21=Pad disallowed)"),
+    ("speaker_scale",      "u8",    lambda v: 0 <= v <= 100,     "[0, 100] built-in speaker only (0 mute, 100 unchanged)"),
 ]
 FIELD_NAMES = [f[0] for f in FIELDS]
 # Little-endian, no padding -- matches __attribute__((packed)) Config_body.
@@ -322,6 +323,7 @@ PRESENCE_DEFAULTS = {
     "lock_light": dict(lightbar_red=255, lightbar_green=215, lightbar_blue=0, reset_light_on_exit=0, lock_light=0),
     "player_light_battery": dict(player_light_battery=0),
     "touchpad_mouse_toggle_button": dict(touchpad_mouse_toggle_button=BUTTON_NAME_TO_ID["home"]),
+    "speaker_scale": dict(speaker_scale=None),  # older firmware or haptics-only board
 }
 STRUCT_FMT = "<" + "".join(KIND_TO_CODE[kind] + ("B" if name in PRESENCE_DEFAULTS else "")
                           for name, kind, *_ in FIELDS)
@@ -347,6 +349,9 @@ def pack_config(cfg):
     values = []
     for name, kind, validator, _helptext in FIELDS:
         value = cfg[name]
+        if name == "speaker_scale" and value is None:
+            values.extend((0, 0))  # leave the presence marker clear
+            continue
         if not validator(value):
             raise ValueError(f"Invalid value for {name}: {value!r}")
         values.append(value)
@@ -529,6 +534,8 @@ def save_to_flash(dev):
 
 
 def fmt_value(name, value):
+    if name == "speaker_scale":
+        return "unsupported" if value is None else f"{value}%"
     if name == "haptics_gain":
         return f"{value:.3f}"
     if name == "touchpad_mouse_toggle_button":
@@ -604,6 +611,8 @@ def cmd_set(args):
     dev = open_device()
     try:
         cfg = read_config(dev)
+        if "speaker_scale" in updates and cfg["speaker_scale"] is None:
+            sys.exit("This firmware does not support built-in speaker scaling. No settings were changed.")
         cfg.update(updates)
         new_cfg = write_config(dev, cfg, save=not args.no_save)
     finally:

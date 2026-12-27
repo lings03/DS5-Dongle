@@ -27,6 +27,7 @@ constexpr uint16_t CONFIG_VERSION = 5; // 如果想要强制重置配置，再�
 constexpr size_t LIGHTBAR_END = offsetof(Config_body, lightbar) + sizeof(LightbarConfig);
 constexpr size_t PLAYER_LIGHT_END = offsetof(Config_body, player_light_battery_present) + 1;
 constexpr size_t TOUCHPAD_MOUSE_TOGGLE_END = offsetof(Config_body, touchpad_mouse_toggle_button_present) + 1;
+constexpr size_t SPEAKER_SCALE_END = offsetof(Config_body, speaker_scale_present) + 1;
 constexpr uint32_t CONFIG_FLASH_OFFSET = PICO_FLASH_BANK_STORAGE_OFFSET - FLASH_SECTOR_SIZE;
 static ConfigStorage storage{};
 static Config &config = storage.config;
@@ -78,6 +79,7 @@ void config_valid() {
     if (config.size < TOUCHPAD_MOUSE_TOGGLE_END) {
         config.body.touchpad_mouse_toggle_button_present = 0;
     }
+    if (config.size < SPEAKER_SCALE_END) config.body.speaker_scale_present = 0;
     if (config.size != sizeof(Config_body)) {
         config.size = sizeof(Config_body);
         printf("[Config] Config Body size is invalid\n");
@@ -104,6 +106,10 @@ void config_valid() {
         body->speaker_gain = 2;
         printf("[Config] speaker_gain is invalid\n");
     }
+    if (body->speaker_scale_present != 1 || body->speaker_scale > 100) {
+        body->speaker_scale = 100;
+    }
+    body->speaker_scale_present = !DISABLE_SPEAKER_PROC;
     if (body->inactive_time > 60) {
         body->inactive_time = 30;
         printf("[Config] Inactive time is invalid\n");
@@ -345,6 +351,7 @@ void set_config(const uint8_t *new_config, const uint16_t len) {
     const auto previous_mic = config.body.mic_select;
     const auto previous_player_light = config.body.player_light_battery;
     const auto previous_touchpad_toggle = config.body.touchpad_mouse_toggle_button;
+    const auto previous_speaker_scale = config.body.speaker_scale;
     const auto copy_len = len < sizeof(Config_body) ? len : sizeof(Config_body);
     memcpy(&config.body, new_config, copy_len);
     // Older clients pad HID reports with zeros; only an explicit marker can request black.
@@ -358,6 +365,10 @@ void set_config(const uint8_t *new_config, const uint16_t len) {
     if (copy_len < TOUCHPAD_MOUSE_TOGGLE_END || config.body.touchpad_mouse_toggle_button_present != 1) {
         config.body.touchpad_mouse_toggle_button = previous_touchpad_toggle;
         config.body.touchpad_mouse_toggle_button_present = 1;
+    }
+    if (copy_len < SPEAKER_SCALE_END || config.body.speaker_scale_present != 1 || config.body.speaker_scale > 100) {
+        config.body.speaker_scale = previous_speaker_scale;
+        config.body.speaker_scale_present = 1;
     }
     config_valid();
 

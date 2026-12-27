@@ -18,6 +18,7 @@
 #include "resample.h"
 #include "tusb.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include "opus.h"
@@ -62,7 +63,13 @@ queue_t audio_spk_fifo; // opus data
 queue_t haptics_fifo;
 
 using audio_raw_element = WDL_ResampleSample[SPEAKER_FRAMES * OUTPUT_CHANNELS];
-using audio_spk_element = uint8_t[SPEAKER_OPUS_SIZE];
+// Core 0 owns the USB settings and jack state. The encoder only needs their
+// resolved percentage, leaving the raw PCM queue directly readable into WDL.
+static std::atomic<uint8_t> encoder_percent{100};
+struct audio_spk_element {
+    uint8_t data[SPEAKER_OPUS_SIZE];
+    uint8_t percent;
+};
 using haptics_element = int8_t[SAMPLE_SIZE];
 
 struct mic_element {
@@ -165,9 +172,8 @@ static void __not_in_flash_func(audio_send_single)(const uint8_t *haptics, const
 }
 
 // Double-packet audio report: two haptics frames and two Opus speaker frames in
-// one 0x39 report. `haptics` holds 2 * SAMPLE_SIZE bytes, `speaker`
-// 2 * SPEAKER_OPUS_SIZE bytes (the two frames are contiguous).
-static void __not_in_flash_func(audio_send_double)(const uint8_t *haptics, const uint8_t *speaker) {
+// one 0x39 report. Only the Opus data goes on the wire.
+static void __not_in_flash_func(audio_send_double)(const uint8_t *haptics, const audio_spk_element *speaker) {
     const Config_body &cfg = get_config();
     const bool mic_enabled = audio_mic_active();
 
@@ -197,7 +203,8 @@ static void __not_in_flash_func(audio_send_double)(const uint8_t *haptics, const
     if (cfg.speaker_select != 3) {
         pkt[140] = audio_controls.speaker_block(cfg.speaker_select, plug_headset) | 0xc0;
         pkt[141] = SPEAKER_OPUS_SIZE;
-        memcpy(pkt + 142, speaker, 2 * SPEAKER_OPUS_SIZE);
+        memcpy(pkt + 142, speaker[0].data, SPEAKER_OPUS_SIZE);
+        memcpy(pkt + 142 + SPEAKER_OPUS_SIZE, speaker[1].data, SPEAKER_OPUS_SIZE);
     }
 #endif
     bt_write(pkt, sizeof(pkt));
@@ -236,7 +243,6 @@ void audio_reset_output() {
 
 static void __not_in_flash_func(audio_bt_task)(uint64_t now) {
     const Config_body &cfg = get_config();
-    const bool speaker_enabled = !DISABLE_SPEAKER_PROC && cfg.speaker_select != 3 && activity.speaker_active(now);
     // packet_mode: 0 = 双包（0x39，一包两帧），1 = 单包（0x36，一包一帧）。
     // 扬声器禁用时同样遵守单双包模式，只是报文换成 0x32 纯 haptics 报文。
     const uint8_t frames = cfg.packet_mode == 1 ? 1 : 2;
@@ -246,6 +252,8 @@ static void __not_in_flash_func(audio_bt_task)(uint64_t now) {
         return;
     }
 #if !DISABLE_SPEAKER_PROC
+    const uint8_t percent = audio_controls.playback_percent(cfg, plug_headset);
+    bool speaker_enabled = percent != 0 && activity.speaker_active(now);
     if (!speaker_enabled) {
         while (queue_try_remove(&audio_spk_fifo, nullptr)) {}
     } else if (queue_get_level(&audio_spk_fifo) < frames) {
@@ -262,27 +270,25 @@ static void __not_in_flash_func(audio_bt_task)(uint64_t now) {
         }
     }
 #if !DISABLE_SPEAKER_PROC
-    static uint8_t speaker_pb[2 * SPEAKER_OPUS_SIZE];
+    static audio_spk_element speaker_pb[2];
     if (speaker_enabled) {
         for (uint8_t i = 0; i < frames; i++) {
-            if (!queue_try_remove(&audio_spk_fifo, speaker_pb + i * SPEAKER_OPUS_SIZE)) {
+            if (!queue_try_remove(&audio_spk_fifo, &speaker_pb[i])) {
                 printf("[Audio] Warning: Speaker queue remove failed\n");
                 return;
             }
+            // A route/volume change can race an encode. Never play a queued
+            // full-level headphone frame on a quieter speaker. Keep haptics.
+            if (speaker_pb[i].percent != percent) speaker_enabled = false;
         }
     }
-    const uint8_t *spk = speaker_pb;
-#else
-    const uint8_t *spk = nullptr;
-#endif
-
-    if (!speaker_enabled) {
-        audio_send_haptics_only(haptics_pb, frames == 2);
-    } else if (frames == 1) {
-        audio_send_single(haptics_pb, spk);
-    } else {
-        audio_send_double(haptics_pb, spk);
+    if (speaker_enabled) {
+        if (frames == 1) audio_send_single(haptics_pb, speaker_pb[0].data);
+        else audio_send_double(haptics_pb, speaker_pb);
+        return;
     }
+#endif
+    audio_send_haptics_only(haptics_pb, frames == 2);
 }
 
 void __not_in_flash_func(audio_loop)() {
@@ -350,7 +356,8 @@ void __not_in_flash_func(audio_loop)() {
         const uint32_t bytes_read = tud_audio_read(raw, sizeof(raw));
         frames = bytes_read / (INPUT_CHANNELS * sizeof(int16_t));
         if (!frames) return;
-        speaker_signal = activity.observe(raw, frames, !DISABLE_SPEAKER_PROC && cfg.speaker_select != 3, now);
+        speaker_signal = activity.observe(raw, frames,
+            !DISABLE_SPEAKER_PROC && audio_controls.playback_percent(cfg, plug_headset) != 0, now);
         if (!activity.active(now)) return;
 #if !DISABLE_SPEAKER_PROC
         // Allow a few missing USB intervals before filling a stopped stream.
@@ -358,7 +365,7 @@ void __not_in_flash_func(audio_loop)() {
 #endif
     } else {
 #if !DISABLE_SPEAKER_PROC
-        if (!was_active || !tail_frames || now < next_fill_us || cfg.speaker_select == 3) return;
+        if (!was_active || !tail_frames || now < next_fill_us || !audio_controls.playback_percent(cfg, plug_headset)) return;
         // Pad both lanes at the normal rate. Never extend the activity gates.
         frames = std::min(USB_FRAMES_PER_MS, tail_frames);
         memset(raw, 0, frames * INPUT_CHANNELS * sizeof(int16_t));
@@ -414,6 +421,7 @@ void __not_in_flash_func(audio_loop)() {
             audio_buf[audio_buf_pos++] = raw[i * INPUT_CHANNELS] / 32768.0f;
             audio_buf[audio_buf_pos++] = raw[i * INPUT_CHANNELS + 1] / 32768.0f;
             if (audio_buf_pos == SPEAKER_FRAMES * OUTPUT_CHANNELS) {
+                encoder_percent.store(audio_controls.playback_percent(cfg, plug_headset), std::memory_order_relaxed);
                 if (queue_is_full(&audio_fifo)) {
                     queue_try_remove(&audio_fifo, NULL);
                 }
@@ -506,8 +514,18 @@ static void __not_in_flash_func(speaker_proc)() {
     static WDL_ResampleSample out_buf[480 * 2];
     resampler_audio.ResampleOut(out_buf, nframes, 480, 2);
 
-    static audio_spk_element out;
-    const int encoded_len = opus_encode_float(encoder, out_buf, 480, out, sizeof(out));
+    static audio_spk_element out{{}, 100};
+    const auto percent = encoder_percent.load(std::memory_order_relaxed);
+    if (percent != out.percent) {
+        // CELT retains a short lookahead from the preceding frame.
+        opus_encoder_ctl(encoder, OPUS_RESET_STATE);
+        out.percent = percent;
+    }
+    if (percent < 100) {
+        const float scale = percent * 0.01f;
+        for (auto &sample : out_buf) sample *= scale;
+    }
+    const int encoded_len = opus_encode_float(encoder, out_buf, 480, out.data, sizeof(out.data));
     if (encoded_len <= 0) {
 #if ENABLE_VERBOSE
         printf("[Audio] OpusEncoder encode failed: %d\n", encoded_len);
@@ -515,13 +533,13 @@ static void __not_in_flash_func(speaker_proc)() {
         return;
     }
 
-    if (encoded_len < (int) sizeof(out)) {
-        memset(out + encoded_len, 0, sizeof(out) - encoded_len);
+    if (encoded_len < (int) sizeof(out.data)) {
+        memset(out.data + encoded_len, 0, sizeof(out.data) - encoded_len);
     }
     if (queue_is_full(&audio_spk_fifo)) {
         queue_try_remove(&audio_spk_fifo, NULL);
     }
-    if (!queue_try_add(&audio_spk_fifo, out)) {
+    if (!queue_try_add(&audio_spk_fifo, &out)) {
         printf("[Audio] Warning: audio_spk_fifo add failed\n");
     }
 }

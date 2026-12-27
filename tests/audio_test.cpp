@@ -8,6 +8,7 @@
 using uint = unsigned;
 struct Config_body {
     int speaker_select = 0, mic_select = 0, packet_mode = 1, audio_buffer_length = 48, lock_volume = 0;
+    uint8_t speaker_scale = 100;
     float haptics_gain = 1;
 } config;
 const Config_body &get_config() { return config; }
@@ -67,8 +68,11 @@ struct OpusDecoder {} dec;
 #define opus_decoder_ctl(...) ((void)0)
 OpusEncoder *opus_encoder_create(int, int, int, int *) { return &enc; }
 OpusDecoder *opus_decoder_create(int, int, int *) { return &dec; }
+static float encoded_left, encoded_right;
 int opus_encode_float(OpusEncoder *, float *in, int frames, uint8_t *out, int) {
     assert(frames == 480);
+    encoded_left = in[100];
+    encoded_right = in[101];
     out[0] = in[100] > 0.4f && in[101] < -0.4f ? 42 : 0;
     return 1;
 }
@@ -99,9 +103,10 @@ static void play(int16_t speaker, int16_t haptic, int ms) {
 }
 
 static void test_routes() {
-    uint8_t hap[128]{}, spk[400]{};
+    uint8_t hap[128]{};
+    audio_spk_element spk[2]{};
     auto check = [&](uint8_t block) {
-        audio_send_single(hap, spk);
+        audio_send_single(hap, spk[0].data);
         assert(reports.back()[77] == (0x80 | block));
         const uint8_t first = reports.back()[10];
         audio_send_double(hap, spk);
@@ -153,6 +158,63 @@ static void test_routes() {
         check(0x13);
     }
     config.mic_select = 0;
+    reports.clear();
+}
+
+static void test_speaker_scale() {
+    for (int single : {0, 1}) {
+        config.packet_mode = single;
+        auto play_clip = [&](uint8_t percent, bool jack, int path) {
+            audio_reset_output();
+            reports.clear();
+            set_headset(jack);
+            config.speaker_scale = percent;
+            if (path >= 0) {
+                SetStateData host{.AllowSpeakerVolume = 1, .AllowAudioControl = 1, .AllowAudioMute = 1,
+                                  .VolumeSpeaker = 100};
+                host.OutputPathSelect = path;
+                audio_controls.filter_host(host, 63, config);
+                assert(host.AllowSpeakerVolume && host.VolumeSpeaker == 100 && host.AllowAudioMute && !host.SpeakerMute);
+            }
+            play(16384, 8192, 24);
+            assert(!reports.empty());
+            return reports.back();
+        };
+        const auto full = play_clip(100, false, -1);
+        const float left = encoded_left, right = encoded_right;
+        assert(left > 0.4f && right < -0.4f);
+        config.lock_volume = 2; // Ignore Windows UAC, still allow the game's HID volume.
+        const auto quiet = play_clip(30, true, 3);
+        assert(quiet[single ? 77 : 140] == (single ? 0x93 : 0xd3));
+        assert(std::abs(encoded_left - left * 0.3f) < 0.0001f);
+        assert(std::abs(encoded_right - right * 0.3f) < 0.0001f);
+        const int at = single ? 13 : 12;
+        const int bytes = single ? 64 : 128;
+        assert(!memcmp(full.data() + at, quiet.data() + at, bytes));
+        const auto muted = play_clip(0, false, -1);
+        assert(muted[0] == 0x32 && !memcmp(full.data() + at, muted.data() + 10, bytes));
+        const auto headphones = play_clip(0, false, 0);
+        assert(headphones[single ? 77 : 140] == (single ? 0x96 : 0xd6));
+        assert(encoded_left == left && encoded_right == right);
+        config.lock_volume = 0;
+    }
+
+    // A full-level headphone block is already queued when the jack is unplugged.
+    audio_reset_output();
+    reports.clear();
+    config.speaker_scale = 25;
+    config.packet_mode = 1;
+    set_headset(true);
+    play(16384, 8192, 11);
+    assert(queue_get_level(&audio_spk_fifo) == 1);
+    set_headset(false);
+    audio_loop();
+    assert(reports.size() == 1 && reports.back()[0] == 0x32 && reports.back()[10] != 0);
+    play(16384, 8192, 12);
+    assert(reports.back()[0] == 0x36 && reports.back()[77] == 0x93);
+    assert(std::abs(encoded_left - 0.125f) < 0.001f);
+    config.speaker_scale = 100;
+    audio_reset_output();
     reports.clear();
 }
 
@@ -220,6 +282,7 @@ int main() {
     resampler_audio.SetFeedMode(true);
     test_routes();
     test_mute();
+    test_speaker_scale();
     config.speaker_select = 3;
     play(16384, 0, 25);
     assert(reports.empty() && !activity.active(now));
