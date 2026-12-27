@@ -10,6 +10,7 @@
 #include "usb.h"
 #include "wake.h"
 #include "audio.h"
+#include "audio_controls.h"
 #include "pico/time.h"
 #include "hardware/watchdog.h"
 
@@ -30,6 +31,7 @@ static void reconnect_usb(bool keyboard_only, bool sleep_mode) {
     usb_reconfiguring = true;
     extern bool spk_active;
     spk_active = false;
+    audio_reset_output();
     set_mic_active(false);
     watchdog_update();
     sleep_ms(300);
@@ -98,12 +100,8 @@ static bool audio10_set_req_entity(tusb_control_request_t const *p_request, uint
 
                         mute[index] = pBuff[0];
 
-                        SetStateData state = {
-                            .AllowAudioMute = 1,
-                            .MicMute = mute[1],
-                            .SpeakerMute = mute[0],
-                            .HeadphoneMute = mute[0],
-                        };
+                        SetStateData state{};
+                        audio_controls.apply_usb_mute(state, entityID == UAC1_ENTITY_MIC_FEATURE_UNIT, mute[index]);
                         update_state(state);
 
                         TU_LOG2("    Set Mute: %d of entity: %u\r\n", mute[index], entityID);

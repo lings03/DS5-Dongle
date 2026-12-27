@@ -141,6 +141,10 @@ These pages are hosted by the original author and work with this firmware for ev
 features above; those need the [desktop client](https://github.com/lings03/DS5-Desktop), which also covers
 every setting the web config has.
 
+With **Audio output** (`speaker_select`) set to Auto, the dongle follows explicit requests from the game
+or OS for the built-in speaker or stereo headphones. It still uses jack detection when no route is set
+or when the host requests mono headphones or split output. A manual output selection takes priority.
+
 The **Ignore volume changes** setting (`lock_volume`) has three modes:
 
 - `0`: Off.

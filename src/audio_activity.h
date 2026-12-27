@@ -13,21 +13,24 @@ struct AudioActivity {
     bool active(uint64_t now) const { return now < audio_until_us; }
     bool speaker_active(uint64_t now) const { return now < speaker_until_us; }
 
-    void observe(const int16_t *pcm, int frames, bool speaker_allowed, uint64_t now) {
+    // Return true only for actual speaker samples, not the two-second hold.
+    bool observe(const int16_t *pcm, int frames, bool speaker_allowed, uint64_t now) {
         if (!speaker_allowed) speaker_until_us = 0;
-        bool signal = false;
+        bool haptics = false;
+        bool speaker = false;
         for (int i = 0; i < frames; ++i, pcm += channels) {
             if (speaker_allowed && audible(pcm[0], pcm[1])) {
                 speaker_until_us = now + 2'000'000;
-                signal = true;
+                speaker = true;
                 break;
             }
-            if (!signal && audible(pcm[2], pcm[3])) {
-                signal = true;
+            if (!haptics && audible(pcm[2], pcm[3])) {
+                haptics = true;
                 if (!speaker_allowed) break;
             }
         }
-        if (signal) audio_until_us = now + 300'000;
+        if (speaker || haptics) audio_until_us = now + 300'000;
+        return speaker;
     }
 
 private:

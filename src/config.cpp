@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "audio.h"
+#include "audio_controls.h"
 #include "bt.h"
 #include "button_shortcut.h"
 #include "button_utils.h"
@@ -385,12 +386,11 @@ void set_config(const uint8_t *new_config, const uint16_t len) {
         state.AllowAudioControl2 = 1;
         state.SpeakerCompPreGain = config.body.speaker_gain;
     }
-    state.AllowAudioControl = 1;
-    state.MicSelect = config.body.mic_select;
-    state.NoiseCancelEnable = 1;
+    const bool mic_changed = previous_mic != config.body.mic_select;
+    if (mic_changed) audio_controls.apply_mic(state, config.body.mic_select);
     update_state(state);
     // The host can keep the recording interface open across a source change.
-    if (previous_mic != config.body.mic_select) update_mic_status();
+    if (mic_changed) update_mic_status();
 }
 
 void set_config(const Config_body &new_config) {

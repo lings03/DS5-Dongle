@@ -9,6 +9,7 @@
 
 void audio_init();
 void audio_loop();
+void audio_reset_output();
 void core1_entry();
 void set_headset(bool state);
 void set_mic_active(bool active);

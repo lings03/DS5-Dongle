@@ -10,6 +10,7 @@
 
 #include "audio.h"
 #include "audio_activity.h"
+#include "audio_controls.h"
 #include "bt.h"
 #if ENABLE_DEBUG
 #include "debug.h"
@@ -29,6 +30,7 @@
 #include "pico/time.h"
 
 constexpr int INPUT_CHANNELS = AudioActivity::channels;
+constexpr int USB_FRAMES_PER_MS = 48;
 #define OUTPUT_CHANNELS   2
 constexpr int SPEAKER_FRAMES = 512;
 #define SAMPLE_SIZE       64
@@ -47,7 +49,7 @@ using std::clamp;
 
 static WDL_Resampler resampler;
 extern uint8_t reportSeqCounter;
-extern uint8_t packetCounter;
+AudioControls audio_controls;
 static bool plug_headset = false;
 static bool mic_active = false; // host has opened the mic IN interface (alt != 0)
 static bool mic_clock_running = false;
@@ -110,6 +112,15 @@ void update_mic_status() {
     bt_write(pkt, sizeof(pkt));
 }
 
+// Use the same frame counter for speaker and haptics-only reports, even
+// across a change of packet mode. Each report consumes one or two frames.
+static inline uint8_t next_audio_frame_counter(uint8_t count) {
+    static uint8_t next = 0;
+    const uint8_t first = next;
+    next += count;
+    return first;
+}
+
 // Single-packet audio report (the v0.7.2 layout without its SetStateData
 // block): one haptics frame followed by one Opus speaker frame.
 // `haptics` holds SAMPLE_SIZE bytes, `speaker` SPEAKER_OPUS_SIZE bytes.
@@ -133,7 +144,7 @@ static void __not_in_flash_func(audio_send_single)(const uint8_t *haptics, const
     pkt[7] = buf_len; // VolumeSpeaker - guess but no work
     pkt[8] = buf_len; // AudioBufferLength
     pkt[9] = buf_len; // AudioBufferLength
-    pkt[10] = packetCounter++;
+    pkt[10] = next_audio_frame_counter(1);
 
     // Haptics Audio Data（单帧）：2 字节块头 + SAMPLE_SIZE 字节数据。
     // v0.7.2 里它前面还有一个 0x10 SetStateData 块（2+63 字节），现在 state
@@ -145,10 +156,7 @@ static void __not_in_flash_func(audio_send_single)(const uint8_t *haptics, const
 
 #if !DISABLE_SPEAKER_PROC
     if (cfg.speaker_select != 3) {
-        pkt[77] = ((
-            cfg.speaker_select == 2 || // lock headphone
-            (cfg.speaker_select == 0 && plug_headset) // auto
-            ) ? 0x16 : 0x13) | 0 << 6 | 1 << 7;
+        pkt[77] = audio_controls.speaker_block(cfg.speaker_select, plug_headset) | 0x80;
         pkt[78] = SPEAKER_OPUS_SIZE;
         memcpy(pkt + 79, speaker, SPEAKER_OPUS_SIZE);
     }
@@ -177,7 +185,7 @@ static void __not_in_flash_func(audio_send_double)(const uint8_t *haptics, const
     pkt[6] = buf_len; // VolumeMic - guess but no work
     pkt[7] = buf_len; // VolumeSpeaker - guess but no work
     pkt[8] = buf_len; // AudioBufferLength
-    pkt[9] = packetCounter += 2;
+    pkt[9] = next_audio_frame_counter(2);
 
     // Haptics Audio Data（双帧）：块头 bit6 置 1 表示这一块带两帧数据，
     // 长度字节仍然是一帧的大小。
@@ -187,10 +195,7 @@ static void __not_in_flash_func(audio_send_double)(const uint8_t *haptics, const
 
 #if !DISABLE_SPEAKER_PROC
     if (cfg.speaker_select != 3) {
-        pkt[140] = ((
-            cfg.speaker_select == 2 || // lock headphone
-            (cfg.speaker_select == 0 && plug_headset) // auto
-            ) ? 0x16 : 0x13) | 1 << 6 | 1 << 7;
+        pkt[140] = audio_controls.speaker_block(cfg.speaker_select, plug_headset) | 0xc0;
         pkt[141] = SPEAKER_OPUS_SIZE;
         memcpy(pkt + 142, speaker, 2 * SPEAKER_OPUS_SIZE);
     }
@@ -214,10 +219,7 @@ static void __not_in_flash_func(audio_send_haptics_only)(const uint8_t *haptics,
     pkt[4] = mic_enabled ? 0b01100111 : 0b01100110; // bit0: 手柄麦克风
     pkt[5] = buf_len; // AudioBufferLength
     pkt[6] = buf_len; // AudioBufferLength
-    pkt[7] = packetCounter++;
-    if (double_frame) {
-        packetCounter++;
-    }
+    pkt[7] = next_audio_frame_counter(double_frame ? 2 : 1);
 
     pkt[8] = 0x12 | (double_frame ? 1 : 0) << 6 | 1 << 7;
     pkt[9] = SAMPLE_SIZE;
@@ -226,6 +228,11 @@ static void __not_in_flash_func(audio_send_haptics_only)(const uint8_t *haptics,
 }
 
 static AudioActivity activity;
+
+void audio_reset_output() {
+    audio_controls = {};
+    activity = {};
+}
 
 static void __not_in_flash_func(audio_bt_task)(uint64_t now) {
     const Config_body &cfg = get_config();
@@ -331,24 +338,41 @@ void __not_in_flash_func(audio_loop)() {
     const bool was_active = activity.active(now);
     if (was_active) audio_bt_task(now);
 
-    // 读取 USB 音频数据
-    if (!tud_audio_available()) return;
-
-    int16_t raw[192];
-    uint32_t bytes_read = tud_audio_read(raw, sizeof(raw)); // 每次读入 384 bytes
-    int frames = bytes_read / (INPUT_CHANNELS * sizeof(int16_t));
-    if (frames == 0) {
+    int16_t raw[USB_FRAMES_PER_MS * INPUT_CHANNELS];
+    int frames;
+#if !DISABLE_SPEAKER_PROC
+    static unsigned speaker_frames = 0;
+    static int tail_frames = 0;
+    static uint64_t next_fill_us = 0;
+#endif
+    [[maybe_unused]] bool speaker_signal = false;
+    if (tud_audio_available()) {
+        const uint32_t bytes_read = tud_audio_read(raw, sizeof(raw));
+        frames = bytes_read / (INPUT_CHANNELS * sizeof(int16_t));
+        if (!frames) return;
+        speaker_signal = activity.observe(raw, frames, !DISABLE_SPEAKER_PROC && cfg.speaker_select != 3, now);
+        if (!activity.active(now)) return;
+#if !DISABLE_SPEAKER_PROC
+        // Allow a few missing USB intervals before filling a stopped stream.
+        next_fill_us = now + 4'000;
+#endif
+    } else {
+#if !DISABLE_SPEAKER_PROC
+        if (!was_active || !tail_frames || now < next_fill_us || cfg.speaker_select == 3) return;
+        // Pad both lanes at the normal rate. Never extend the activity gates.
+        frames = std::min(USB_FRAMES_PER_MS, tail_frames);
+        memset(raw, 0, frames * INPUT_CHANNELS * sizeof(int16_t));
+        next_fill_us = now + 1'000;
+#else
         return;
+#endif
     }
-    activity.observe(raw, frames, !DISABLE_SPEAKER_PROC && cfg.speaker_select != 3, now);
-    if (!activity.active(now)) return;
 
     static haptics_element haptic_buf;
     static int haptic_buf_pos = 0;
 #if !DISABLE_SPEAKER_PROC
     const bool speaker_enabled = activity.speaker_active(now);
     static audio_raw_element audio_buf;
-    static uint audio_buf_pos = 0;
 #endif
     if (!was_active) {
         // Discard partial frames on restart, instead of draining empty queues
@@ -366,8 +390,22 @@ void __not_in_flash_func(audio_loop)() {
     const float haptics_gain = cfg.haptics_gain;
 #if !DISABLE_SPEAKER_PROC
     if (!was_active || !speaker_enabled) {
-        audio_buf_pos = 0;
+        speaker_frames = 0;
+        tail_frames = 0;
         while (queue_try_remove(&audio_fifo, nullptr)) {}
+    }
+    unsigned audio_buf_pos = (speaker_frames % SPEAKER_FRAMES) * OUTPUT_CHANNELS;
+    if (speaker_enabled) {
+        speaker_frames += nframes;
+        if (speaker_signal) {
+            // Finish the packet containing the last audible samples, including
+            // the CELT lookahead (120 at 48 kHz = 128 input frames) and WDL sinc delay.
+            const int packet_frames = cfg.packet_mode == 1 ? SPEAKER_FRAMES : 2 * SPEAKER_FRAMES;
+            tail_frames = packet_frames - (speaker_frames % packet_frames);
+            if (tail_frames < 3 * USB_FRAMES_PER_MS) tail_frames += packet_frames;
+        } else {
+            tail_frames = std::max(0, tail_frames - nframes);
+        }
     }
 #endif
     for (int i = 0; i < nframes; i++) {

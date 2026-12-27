@@ -9,6 +9,7 @@
 #include "utils.h"
 #include "resample.h"
 #include "audio.h"
+#include "audio_controls.h"
 #include "btstack_util.h"
 #include "button_remap.h"
 #if ENABLE_DEBUG
@@ -37,7 +38,6 @@
 #endif
 
 uint8_t reportSeqCounter = 0;
-uint8_t packetCounter = 0;
 bool spk_active = false;
 
 USBGetStateData interrupt_in_data{
@@ -256,24 +256,7 @@ static void forward_output_report(uint8_t const *data, uint16_t len) {
         state.AllowAudioControl2 = 1;
         state.SpeakerCompPreGain = config.speaker_gain;
     }
-    if (config.mic_select != 0) {
-        state.AllowAudioControl = 1;
-        state.MicSelect = config.mic_select;
-        state.NoiseCancelEnable = 1;
-    }
-    // Linux hid-playstation sends AudioControl 0 / 0x30 on every headset
-    // plug/unplug; with NoiseCancelEnable cleared the speaker is attenuated
-    // (#263), so keep it set here too.
-    if (state.AllowAudioControl) {
-        state.NoiseCancelEnable = 1;
-    }
-    if (config.lock_volume == 1) {
-        state.AllowHeadphoneVolume = 0;
-        state.AllowMicVolume = 0;
-        state.AllowSpeakerVolume = 0;
-        state.AllowAudioMute = 0;
-        state.AllowMuteLight = 0;
-    }
+    audio_controls.filter_host(state, n, config);
 
     memcpy(outputData + 3, &state, sizeof(SetStateData));
     bt_write(outputData, sizeof(outputData));

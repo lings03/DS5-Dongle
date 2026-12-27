@@ -7,11 +7,11 @@
 
 using uint = unsigned;
 struct Config_body {
-    int speaker_select = 0, mic_select = 0, packet_mode = 1, audio_buffer_length = 48;
+    int speaker_select = 0, mic_select = 0, packet_mode = 1, audio_buffer_length = 48, lock_volume = 0;
     float haptics_gain = 1;
 } config;
 const Config_body &get_config() { return config; }
-uint8_t reportSeqCounter, packetCounter;
+uint8_t reportSeqCounter;
 static uint64_t now;
 uint64_t time_us_64() { return now; }
 void sleep_ms(int) {}
@@ -39,8 +39,8 @@ bool queue_try_remove(queue_t *q, void *out) {
     return true;
 }
 
-static std::vector<uint8_t> report;
-void bt_write(const uint8_t *data, size_t len) { report.assign(data, data + len); }
+static std::vector<std::vector<uint8_t>> reports;
+void bt_write(const uint8_t *data, size_t len) { reports.emplace_back(data, data + len); }
 static int16_t pcm[48 * 4], recorded[96];
 static bool available;
 bool tud_audio_available() { return available; }
@@ -68,8 +68,8 @@ struct OpusDecoder {} dec;
 OpusEncoder *opus_encoder_create(int, int, int, int *) { return &enc; }
 OpusDecoder *opus_decoder_create(int, int, int *) { return &dec; }
 int opus_encode_float(OpusEncoder *, float *in, int frames, uint8_t *out, int) {
-    assert(frames == 480 && in[100] > 0.4f && in[101] < -0.4f);
-    out[0] = 42;
+    assert(frames == 480);
+    out[0] = in[100] > 0.4f && in[101] < -0.4f ? 42 : 0;
     return 1;
 }
 int opus_decode(OpusDecoder *, uint8_t *in, int, int16_t *out, int frames, bool) {
@@ -79,6 +79,15 @@ int opus_decode(OpusDecoder *, uint8_t *in, int, int16_t *out, int frames, bool)
 
 #include "audio.cpp"
 
+static void tick(int ms, bool usb_data) {
+    while (ms--) {
+        now += 1000;
+        available = usb_data;
+        audio_loop();
+        if (queue_get_level(&audio_fifo)) speaker_proc();
+    }
+}
+
 static void play(int16_t speaker, int16_t haptic, int ms) {
     for (int i = 0; i < 48; ++i) {
         pcm[4 * i] = speaker;
@@ -86,12 +95,122 @@ static void play(int16_t speaker, int16_t haptic, int ms) {
         pcm[4 * i + 2] = haptic;
         pcm[4 * i + 3] = -haptic;
     }
-    while (ms--) {
-        now += 1000;
-        available = true;
-        audio_loop();
-        if (queue_get_level(&audio_fifo)) speaker_proc();
+    tick(ms, true);
+}
+
+static void test_routes() {
+    uint8_t hap[128]{}, spk[400]{};
+    auto check = [&](uint8_t block) {
+        audio_send_single(hap, spk);
+        assert(reports.back()[77] == (0x80 | block));
+        const uint8_t first = reports.back()[10];
+        audio_send_double(hap, spk);
+        assert(reports.back()[140] == (0xc0 | block));
+        assert(reports.back()[9] == static_cast<uint8_t>(first + 1));
+    };
+    for (int length : {47, 63}) { // USB DualSense and Edge, excluding report ID
+        audio_reset_output();
+        config.mic_select = 1;
+        set_headset(true);
+        check(0x16);
+        SetStateData host{.AllowAudioControl = 1, .MicSelect = 2, .EchoCancelEnable = 1,
+                          .OutputPathSelect = 3, .InputPathSelect = 1};
+        audio_controls.filter_host(host, length, config);
+        assert(host.MicSelect == 1 && host.NoiseCancelEnable && host.OutputPathSelect == 3);
+        check(0x13);
+
+        SetStateData led{.AllowLedColor = 1};
+        audio_controls.filter_host(led, length, config);
+        assert(!led.AllowAudioControl);
+        SetStateData mic{};
+        audio_controls.apply_mic(mic, 0);
+        assert(mic.MicSelect == 2 && mic.OutputPathSelect == 3 && mic.InputPathSelect == 1 && mic.EchoCancelEnable);
+        SetStateData truncated{.AllowAudioControl = 1};
+        audio_controls.filter_host(truncated, 7, config);
+        assert(!truncated.AllowAudioControl);
+        check(0x13);
+        config.speaker_select = 2;
+        check(0x16);
+        config.speaker_select = 0;
+        set_headset(false);
+        host.OutputPathSelect = 0;
+        audio_controls.filter_host(host, length, config);
+        check(0x16); // Explicit zero is different from an unspecified path.
+        config.speaker_select = 1;
+        check(0x13);
+        config.speaker_select = 0;
+        for (int path : {1, 2}) {
+            host.OutputPathSelect = path;
+            audio_controls.filter_host(host, length, config);
+            set_headset(true);
+            check(0x16);
+            set_headset(false);
+            check(0x13);
+        }
+        host.OutputPathSelect = 0;
+        audio_controls.filter_host(host, length, config);
+        audio_reset_output();
+        check(0x13);
     }
+    config.mic_select = 0;
+    reports.clear();
+}
+
+static void test_mute() {
+    AudioControls controls;
+    SetStateData usb{};
+    controls.apply_usb_mute(usb, false, true);
+    assert(usb.AllowAudioMute && usb.SpeakerMute && usb.HeadphoneMute);
+    SetStateData game{.AllowAudioMute = 1, .HapticPowerSave = 1, .HapticMute = 1};
+    controls.filter_host(game, 47, config);
+    controls.apply_usb_mute(usb, true, true);
+    assert(usb.MicMute && !usb.SpeakerMute && !usb.HeadphoneMute && usb.HapticMute && usb.HapticPowerSave);
+    controls.apply_usb_mute(usb, false, true);
+    assert(usb.MicMute && usb.SpeakerMute && usb.HeadphoneMute);
+    config.lock_volume = 1;
+    controls.filter_host(game, 63, config);
+    assert(!game.AllowAudioMute);
+    config.lock_volume = 0;
+    game.AllowAudioMute = 1;
+    controls.filter_host(game, 9, config);
+    assert(!game.AllowAudioMute);
+    controls.apply_usb_mute(usb, true, false);
+    assert(!usb.MicMute && usb.SpeakerMute && usb.HeadphoneMute);
+}
+
+static void test_stream_end() {
+    for (int single : {0, 1}) {
+        config.packet_mode = single;
+        audio_reset_output();
+        reports.clear();
+        play(16384, 0, single ? 10 : 20);
+        assert(reports.empty());
+        tick(35, false); // USB stops without sending trailing silence.
+        assert(reports.size() == 2);
+        assert(reports[0][0] == (single ? 0x36 : 0x39));
+        assert(reports[0][single ? 79 : 142] == 42);
+        tick(300, false);
+        assert(reports.size() == 2 && !activity.active(now));
+    }
+
+    // With ongoing haptics the speaker gate switches from 0x39 to 0x32 and back.
+    config.packet_mode = 0;
+    audio_reset_output();
+    reports.clear();
+    play(16384, 200, 40);
+    play(0, 200, 2100);
+    assert(reports.back()[0] == 0x32);
+    play(16384, 200, 40);
+    assert(reports.back()[0] == 0x39);
+    uint8_t expected = reports.front()[9];
+    for (const auto &packet : reports) {
+        assert(packet[packet[0] == 0x39 ? 9 : 7] == expected);
+        expected += 2;
+    }
+    audio_reset_output();
+    reports.clear();
+    tick(50, false);
+    assert(reports.empty());
 }
 
 int main() {
@@ -99,22 +218,25 @@ int main() {
     resampler_audio.SetMode(false, 0, true, 12, 15);
     resampler_audio.SetRates(51200, 48000);
     resampler_audio.SetFeedMode(true);
+    test_routes();
+    test_mute();
     config.speaker_select = 3;
     play(16384, 0, 25);
-    assert(report.empty() && !activity.active(now));
+    assert(reports.empty() && !activity.active(now));
     play(16384, 200, 12);
-    assert(report.size() == 142 && report[0] == 0x32);
-    assert(report[10] == 1 && report[11] == 255); // weak positive and negative haptics
+    assert(reports.back().size() == 142 && reports.back()[0] == 0x32);
+    assert(reports.back()[10] == 1 && reports.back()[11] == 255); // weak positive and negative haptics
     play(0, 0, 350);
     assert(!activity.active(now));
-    report.clear();
+    reports.clear();
     play(0, 0, 25);
-    assert(report.empty());
+    assert(reports.empty());
     config.speaker_select = 0;
     config.packet_mode = 0;
     play(16384, 0, 24);
-    assert(report.size() == 547 && report[0] == 0x39);
-    assert(report[142] == 42 && report[342] == 42 && report[343] == 0);
+    assert(reports.back().size() == 547 && reports.back()[0] == 0x39);
+    assert(reports.back()[142] == 42 && reports.back()[342] == 42 && reports.back()[343] == 0);
+    test_stream_end();
 
     decoder = &dec;
     set_mic_active(true);

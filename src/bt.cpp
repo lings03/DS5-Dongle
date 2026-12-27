@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <vector>
 #include "audio.h"
+#include "audio_controls.h"
 #include "btstack_event.h"
 #include "btstack_tlv.h"
 #include "gap.h"
@@ -777,6 +778,7 @@ static void __not_in_flash_func(hci_packet_handler)(uint8_t packet_type, uint16_
             hid_control_cid = 0;
             hid_interrupt_cid = 0;
             feature_data.clear();
+            audio_reset_output();
             is_dse = false;
             gpio_on_disconnect();
             wake_on_bt_disconnect();
@@ -909,15 +911,14 @@ static void __not_in_flash_func(l2cap_packet_handler)(uint8_t packet_type, uint1
                     printf("Init DualSense\n");
 
                     init_feature();
+                    audio_reset_output();
                     SetStateData state = {
-                        .AllowAudioControl = 1,
-                        .MicSelect = get_config().mic_select,
-                        .NoiseCancelEnable = 1,
                         .AllowLightBrightnessChange = 1,
                         .AllowColorLightFadeAnimation = 1,
                         .LightFadeAnimation = LightFadeAnimation::FadeOut,
                         .LightBrightness = LightBrightness::Bright,
                     };
+                    audio_controls.apply_mic(state, get_config().mic_select);
                     apply_lightbar_color(state, get_config().lightbar);
                     update_state(state);
 
