@@ -46,8 +46,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == push && "$BEFORE" != 0000000000000000000000000000000000000000 ]] &&
-             git diff --quiet "$BEFORE" HEAD -- . ':(exclude)UPDATES.md' ':(exclude).github/workflows/build.yml' &&
-             ! git diff --quiet "$BEFORE" HEAD -- UPDATES.md; then
+             git diff --quiet "$BEFORE" HEAD -- . ':(exclude)UPDATES.md' ':(exclude)docs/updates/**' ':(exclude).github/workflows/build.yml' &&
+             ! git diff --quiet "$BEFORE" HEAD -- docs/updates; then
             echo "notes_only=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -119,7 +119,6 @@ jobs:
             cp "$uf2" release-assets/
           done
           cp tools/config_tool.py release-assets/config_tool.py
-          cp UPDATES.md release-assets/
           ls -l release-assets
 
       - name: Publish the firmware or refresh its notes
@@ -134,30 +133,40 @@ jobs:
           revision="$GITHUB_SHA"
           if [[ "$NOTES_ONLY" == true ]]; then
             revision="$(gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" --jq .object.sha)"
-            git diff --quiet "$revision" HEAD -- . ':(exclude)UPDATES.md' ':(exclude).github/workflows/build.yml'
+            git diff --quiet "$revision" HEAD -- . ':(exclude)docs/updates/**' ':(exclude).github/workflows/build.yml'
             VERSION="$(gh release view latest --json name --jq .name)"
           fi
-          changes="$(awk -v heading="## $VERSION" '/^## / { show = ($0 == heading); next } show' UPDATES.md)"
+          # A single checksum-verified attachment serves all Desktop languages.
+          mkdir -p release-assets
+          for language in zh en fr ru; do
+            printf '<!-- lang=%s -->\n' "$language"
+            cat "docs/updates/$language.md"
+            echo
+          done > release-assets/UPDATES.md
+
+          notes() {
+            awk -v heading="## $VERSION" '/^## / { show = ($0 == heading); next } show' "docs/updates/$1.md"
+          }
+          english="$(notes en)"
+          chinese="$(notes zh)"
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          history="$repo/blob/$GITHUB_SHA/docs/updates"
+          downloads="$repo/releases/download/latest"
           {
-            if [[ -n "$changes" ]]; then
-              printf '%s\n\n' "$changes"
-            fi
-            echo "[\`${revision::7}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${revision}) · [更新历史 / History](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/UPDATES.md)"
+            echo "## DS5 Dongle $VERSION · What's new"
+            printf '%s\n\n' "$english"
+            echo '---'
             echo
-            echo "\`${VERSION}\` = upstream \`${UPSTREAM_VERSION}\` ([${UPSTREAM_REPO}](${GITHUB_SERVER_URL}/${UPSTREAM_REPO})) plus the commits this fork is ahead."
+            echo "## DS5 Dongle $VERSION · 更新内容"
+            printf '%s\n\n' "$chinese"
+            echo "[Pico 2 W]($downloads/ds5-bridge-$VERSION.uf2) · [Pico W (haptics only / 仅振动)]($downloads/ds5-bridge-picow-$VERSION.uf2) · [Waveshare RP2350B-Plus-W]($downloads/ds5-bridge-waveshare-$VERSION.uf2) · [Debug]($downloads/ds5-bridge-debug-$VERSION.uf2) · [config_tool.py]($downloads/config_tool.py)"
             echo
-            echo "| File | Board |"
-            echo "| --- | --- |"
-            echo "| \`ds5-bridge-${VERSION}.uf2\` | Raspberry Pi Pico 2 W |"
-            echo "| \`ds5-bridge-picow-${VERSION}.uf2\` | Raspberry Pi Pico W (haptics only, no speaker) |"
-            echo "| \`ds5-bridge-waveshare-${VERSION}.uf2\` | Waveshare RP2350B-Plus-W |"
-            echo "| \`ds5-bridge-debug-${VERSION}.uf2\` | Pico 2 W with USB serial logging |"
-            echo "| \`config_tool.py\` | Command-line configuration tool |"
+            echo "History / 更新历史 · [English]($history/en.md) · [简体中文]($history/zh.md) · [Français]($history/fr.md) · [Русский]($history/ru.md) · [Source / 源码]($repo/commit/$revision)"
           } > notes.md
 
           if [[ "$NOTES_ONLY" == true ]]; then
-            test -n "$changes"
-            gh release upload latest UPDATES.md --clobber
+            test -n "$english" && test -n "$chinese" || exit 1
+            gh release upload latest release-assets/UPDATES.md --clobber
             gh release edit latest --notes-file notes.md
             exit 0
           fi
