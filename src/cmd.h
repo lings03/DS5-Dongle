@@ -14,6 +14,7 @@ enum : uint8_t {
     PICO_CMD_RECONNECT_USB = 0x03,
     PICO_CMD_REBOOT_BOOTSEL = 0x04, // "DS5U" followed by the board id
     PICO_CMD_SHORTCUT_LEARNING = 0x05, // buffer[1] != 0 starts the 5s learning window
+    PICO_CMD_PAIRING = 0x06, // "DS5P", action, address[6], expected generation
 
     // Runtime profile (runtime_profile.h): a RAM-only, leased overlay driven by
     // a host companion app. Numbered from 0x40 to stay clear of the config
@@ -47,7 +48,9 @@ enum : uint8_t {
     PICO_STATUS_UPDATE_VERSION = 13,
     PICO_STATUS_BOARD = 14,
     PICO_STATUS_UPDATE_FLAGS = 15,
-    PICO_STATUS_SIZE = 16,
+    PICO_STATUS_UPDATE_SIZE = 16,
+    PICO_STATUS_PAIRINGS = 16,
+    PICO_STATUS_SIZE = 52,
 };
 enum : uint8_t {
     PICO_BOARD_UNKNOWN = 0,

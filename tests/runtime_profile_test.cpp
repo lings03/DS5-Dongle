@@ -14,7 +14,51 @@ static ButtonShortcut tap(uint8_t button, uint8_t key) {
     return s;
 }
 
+static void test_pairing_commands() {
+    const uint8_t live[] = {1, 2, 3, 4, 5, 6};
+    const uint8_t offline[] = {2, 3, 4, 5, 6, 7};
+    bindings.count = 2;
+    memcpy(bindings.active, live, 6);
+    memcpy(bindings.saved[0], offline, 6);
+    memcpy(bindings.saved[1], live, 6);
+    uint8_t status[63]{};
+    assert(pico_cmd_get(0xf9, status, 16) == 16 && status[16] == 0);
+    assert(pico_cmd_get(0xf9, status, sizeof(status)) == 52);
+    assert(status[16] == 'P' && status[17] == 1 && status[18] == 4 && status[19] == 2);
+    assert(memcmp(status + 20, live, 6) == 0 && memcmp(status + 26, offline, 6) == 0);
+    uint8_t request[] = {6, 'D', 'S', '5', 'P', 2, 2, 3, 4, 5, 6, 7, 0};
+    auto send = [&] { pico_cmd_set(0xf6, request, sizeof(request)); };
+    pico_cmd_set(0xf6, request, 12);
+    pico_cmd_set(0xf9, request, sizeof(request));
+    request[4] = 'U';
+    send();
+    request[4] = 'P';
+    request[5] = 1; send(); // can't disconnect an offline controller
+    request[5] = 3; send(); // can't notify it either
+    request[5] = 2;
+    request[11] = 9; send(); // never paired
+    request[11] = 7;
+    assert(bindings.generation == 0);
+    send();
+    send(); // replayed request
+    assert(bindings.generation == 1 && last_action == PairingAction::Remove && memcmp(last_address, offline, 6) == 0);
+    request[12] = 1;
+    memcpy(request + 6, live, 6);
+    send(); // never silently upgrade local removal to unpair
+    request[5] = 1; send();
+    assert(bindings.generation == 2 && last_action == PairingAction::Disconnect);
+    request[12] = 2;
+    request[5] = 3;
+    bindings.busy = 1; send();
+    assert(bindings.generation == 2);
+    bindings.busy = 0; send();
+    assert(bindings.generation == 3 && last_action == PairingAction::Unpair && memcmp(last_address, live, 6) == 0);
+    pico_cmd_get(0xf9, status, sizeof(status));
+    assert(status[50] == 3 && status[51] == 0);
+}
+
 int main() {
+    test_pairing_commands();
     // Nothing is active after boot.
     assert(runtime_profile_parts() == 0);
     assert(runtime_profile_mode() == RUNTIME_MODE_NONE);

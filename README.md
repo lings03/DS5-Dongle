@@ -102,6 +102,14 @@ legacy command sent by `tools/reboot_bootsel.py`.
 
 ***You may need to replug the Pico when the controller is in pairing mode.***
 
+### Manage controllers in DS5 Desktop
+
+Connect a controller and open **Controllers** to see this dongle’s saved pairing count
+(up to four), Bluetooth addresses and connection status. **Disconnect** keeps the pairing
+so PS can reconnect. **Unpair** removes the pairing on the dongle, sends an unpair request
+to the connected controller and disconnects it. **Remove pairing** deletes only the selected
+offline controller’s record on the dongle. Pair again to use a removed controller.
+
 ### BOOTSEL button: switch, reboot, or clear controllers
 
 While the firmware is running, the Pico's **BOOTSEL button** doubles as a

@@ -66,8 +66,9 @@ switch from a newer game profile to a legacy one.
 ## Status (`GET_REPORT` feature `0xF9`)
 
 The first two bytes are the original report. Runtime profiles use the first
-12 bytes. Firmware with board identification returns 16 bytes when requested
-and still returns the original 12-byte prefix for a 12-byte read.
+12 bytes. Board identification extends the report to 16 bytes. Pairing
+management extends it to 52 bytes. Reads of 12 or 16 bytes keep their
+original layout. Check the markers since hosts can zero-pad short replies.
 
 | byte | meaning |
 | --- | --- |
@@ -87,6 +88,12 @@ and still returns the original 12-byte prefix for a 12-byte read.
 | 13 | Update extension version `1` |
 | 14 | Build target, `1` Pico W, `2` Pico 2 W, `3` Waveshare RP2350B-Plus-W |
 | 15 | Update flags, bit 0 indicates support for the tagged BOOTSEL command |
+| 16–17 | Pairing marker `0x50` (ASCII P) and version `1` |
+| 18–19 | Pairing capacity (4) and number of saved Bluetooth addresses |
+| 20–25 | Connected controller address in display order, or all zeros |
+| 26–49 | Up to four saved addresses, six bytes each, unused bytes zero |
+| 50 | Pairing command generation modulo 256, independent of runtime generation |
+| 51 | 1 while closing the current link, otherwise 0 |
 
 Read the status after saving. A successful USB transfer only acknowledges the
 command. Configuration and mapping reports read RAM, so their values may match
@@ -95,6 +102,31 @@ even if flash verification failed. A failed save can be retried.
 A host should renew the lease every few seconds (5 s leaves plenty of margin)
 and treat a changed generation or a zero byte 8 as "my overlay is gone, apply
 it again".
+
+## Controller management
+
+DS5 Desktop checks the USB session and reads the pairing extension on the
+verified handle before each operation. Each address comes from BTstack's
+link key database. The report never contains key material. The connected
+address is independent of the saved count. List order can change.
+
+Write feature `0xF6` with payload `06 44 53 35 50 <action> <address[6]> <generation>`
+and zero padding. The tag is ASCII `DS5P`. Copy byte 50 from the current
+status. Firmware rejects stale generations and mismatched targets.
+
+| Action | Target | Effect |
+| --- | --- | --- |
+| 1 | Connected | Close the HID channels, retaining the pairing |
+| 2 | Saved and offline | Remove this address on the dongle only |
+| 3 | Saved and connected | Remove this address and send HID Virtual Cable Unplug before disconnecting |
+
+Read back the status to verify the generation advanced by one and the
+saved addresses reflect the operation. A live operation sets byte 51 and
+waits 300 ms before signalling the controller, since losing the link can
+hide USB. Acceptance confirms the dongle's action. The controller's own
+storage cannot be verified. If the peer ignores the request, the dongle
+closes the link after a timeout. Removed addresses use the same persistent
+reconnection block as BOOTSEL, keeping the four most recent removals.
 
 ## Firmware update
 

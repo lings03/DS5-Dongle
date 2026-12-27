@@ -5,6 +5,7 @@
 #include <cstdio>
 #include "bsp/board_api.h"
 #include "bt.h"
+#include "pairings.h"
 #include "button_functions.h"
 #include "utils.h"
 #include "resample.h"
@@ -416,6 +417,7 @@ int main() {
 #endif
         cyw43_arch_poll();
         tud_task();
+        bt_pairing_task();
         wake_task();
         runtime_profile_task();
         button_shortcut_task();

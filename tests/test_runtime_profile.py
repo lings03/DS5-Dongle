@@ -66,7 +66,7 @@ class RuntimeProfileTests(unittest.TestCase):
             # Exercise the HID command path as well as the overlay state.
             for name in ('runtime_profile.cpp', 'runtime_profile.h', 'button_remap.h',
                          'button_shortcut.cpp', 'button_shortcut.h', 'usb_descriptors.h',
-                         'cmd.cpp', 'cmd.h', 'config.h', 'touchpad_mouse.h', 'button_utils.h'):
+                         'cmd.cpp', 'cmd.h', 'pairings.h', 'config.h', 'touchpad_mouse.h', 'button_utils.h'):
                 shutil.copyfile(ROOT / 'src' / name, tmp / name)
             (tmp / 'pico').mkdir()
             (tmp / 'device').mkdir()
@@ -79,6 +79,7 @@ class RuntimeProfileTests(unittest.TestCase):
 #include "config.h"
 #include "button_utils.h"
 #include "runtime_profile.h"
+#include "pairings.h"
 // Microseconds, like the SDK's absolute_time_t.
 using absolute_time_t = uint64_t;
 constexpr absolute_time_t nil_time = 0;
@@ -104,6 +105,15 @@ inline USBGetStateData interrupt_in_data{};
 inline bool spk_active = false, is_dse = true;
 inline bool audio_mic_active() { return false; }
 inline bool bt_is_connected() { return true; }
+inline Pairings bindings;
+inline PairingAction last_action{};
+inline uint8_t last_address[6]{};
+inline bool bt_read_pairings(Pairings &out) { out = bindings; return true; }
+inline void bt_manage_pairing(PairingAction action, const uint8_t *address) {
+    last_action = action;
+    memcpy(last_address, address, 6);
+    ++bindings.generation;
+}
 inline void bt_get_signal_strength(int8_t*) {}
 inline ConfigStorage stored{};
 inline Config_body& get_config() { return stored.config.body; }

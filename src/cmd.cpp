@@ -16,6 +16,7 @@
 #include "pico/bootrom.h"
 #include "pico/time.h"
 #include "audio.h"
+#include "pairings.h"
 #include "runtime_profile.h"
 #include "usb.h"
 #include "utils.h"
@@ -224,13 +225,23 @@ uint16_t pico_cmd_get(uint8_t report_id, uint8_t *buffer, uint16_t reqlen) {
             buffer[PICO_STATUS_RUNTIME_LEASE] = runtime_profile_lease_seconds();
             buffer[PICO_STATUS_RUNTIME_GEN] = runtime_profile_generation();
             buffer[PICO_STATUS_FLASH] = last_flash_result;
-            if (reqlen < PICO_STATUS_SIZE || board_id == PICO_BOARD_UNKNOWN) {
+            if (reqlen < PICO_STATUS_UPDATE_SIZE) {
                 return PICO_STATUS_BASE_SIZE;
             }
-            buffer[PICO_STATUS_UPDATE_MARKER] = 0xD5;
-            buffer[PICO_STATUS_UPDATE_VERSION] = 1;
-            buffer[PICO_STATUS_BOARD] = board_id;
-            buffer[PICO_STATUS_UPDATE_FLAGS] = PICO_UPDATE_BOOTSEL;
+            if (board_id != PICO_BOARD_UNKNOWN) {
+                buffer[PICO_STATUS_UPDATE_MARKER] = 0xD5;
+                buffer[PICO_STATUS_UPDATE_VERSION] = 1;
+                buffer[PICO_STATUS_BOARD] = board_id;
+                buffer[PICO_STATUS_UPDATE_FLAGS] = PICO_UPDATE_BOOTSEL;
+            } else {
+                memset(buffer + PICO_STATUS_UPDATE_MARKER, 0, 4);
+            }
+            static_assert(PICO_STATUS_PAIRINGS + sizeof(Pairings) == PICO_STATUS_SIZE);
+            Pairings pairings;
+            if (reqlen < PICO_STATUS_SIZE || !bt_read_pairings(pairings)) {
+                return board_id == PICO_BOARD_UNKNOWN ? PICO_STATUS_BASE_SIZE : PICO_STATUS_UPDATE_SIZE;
+            }
+            memcpy(buffer + PICO_STATUS_PAIRINGS, &pairings, sizeof(pairings));
             return PICO_STATUS_SIZE;
         }
 #if ENABLE_VERBOSE
@@ -282,6 +293,22 @@ void pico_cmd_set(uint8_t report_id, uint8_t const *buffer, uint16_t bufsize) {
 
     // Only 0xF6 carries command ids. 0xF7-0xF9 are read-only reports.
     if (report_id != 0xf6) return;
+    if (buffer[0] == PICO_CMD_PAIRING) {
+        if (bufsize < 13 || memcmp(buffer + 1, "DS5P", 4) != 0) return;
+        Pairings pairings;
+        if (!bt_read_pairings(pairings) || pairings.busy || buffer[12] != pairings.generation) return;
+        const auto action = static_cast<PairingAction>(buffer[5]);
+        const auto *addr = buffer + 6;
+        const bool active = bt_is_connected() && memcmp(addr, pairings.active, 6) == 0;
+        const bool saved = std::any_of(pairings.saved, pairings.saved + pairings.count,
+                                       [&](const auto &mac) { return memcmp(mac, addr, 6) == 0; });
+        if ((action == PairingAction::Disconnect && active) ||
+            (action == PairingAction::Remove && saved && !active) ||
+            (action == PairingAction::Unpair && saved && active)) {
+            bt_manage_pairing(action, addr);
+        }
+        return;
+    }
     if (buffer[0] == PICO_CMD_REBOOT_BOOTSEL) {
         constexpr uint8_t request[] = {PICO_CMD_REBOOT_BOOTSEL, 'D', 'S', '5', 'U', board_id};
         bool accepted = board_id != PICO_BOARD_UNKNOWN && bufsize >= sizeof(request) &&

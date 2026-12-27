@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include "bt.h"
+#include "pairings.h"
 #include <unordered_map>
 #include <vector>
 #include "audio.h"
@@ -66,7 +67,7 @@ bool bt_inquiring = false;
 // LED triple-flash confirmation state for clear-all action
 static int bt_clear_flash_toggles_remaining = 0;
 static uint32_t bt_clear_flash_last_toggle_ms = 0;
-// Persistent blacklist of controllers cleared by BOOTSEL hold. Survives
+// Persistent blacklist of controllers cleared by BOOTSEL or Desktop. Survives
 // power-cycles via BTstack TLV flash storage. Blocked at CONNECTION_REQUEST
 // so PS-only auto-reconnect fails; the inquiry path is still allowed so
 // the user can intentionally re-pair the controller in PS+Share mode, which
@@ -84,6 +85,10 @@ static uint32_t bt_blacklist_dirty_ms = 0;
 static hci_con_handle_t acl_handle = HCI_CON_HANDLE_INVALID;
 static uint16_t hid_control_cid;
 static uint16_t hid_interrupt_cid;
+static uint8_t pairing_generation = 0;
+enum class LinkClose { Idle, Disconnect, Unplug, Closing };
+static LinkClose link_close = LinkClose::Idle;
+static absolute_time_t close_due;
 static bt_data_callback_t bt_data_callback = nullptr;
 static int8_t bt_rssi = 0;
 unordered_map<uint8_t, vector<uint8_t> > feature_data;
@@ -213,23 +218,25 @@ int bt_init() {
 
 // Persist the current bt_cleared_addrs[] blacklist to BTstack TLV flash.
 // Empty list -> delete the tag. Called whenever the list changes.
-static void bt_blacklist_persist() {
+static bool bt_blacklist_persist() {
     const btstack_tlv_t *tlv = NULL;
     void *tlv_ctx = NULL;
     btstack_tlv_get_instance(&tlv, &tlv_ctx);
     if (!tlv) {
         printf("[BLACKLIST] No TLV instance available, not persisting\n");
-        return;
+        return false;
     }
     if (bt_cleared_addrs_count == 0) {
         tlv->delete_tag(tlv_ctx, BT_BLACKLIST_TLV_TAG);
         printf("[BLACKLIST] Empty, deleted from flash\n");
+        return true;
     } else {
         const uint32_t bytes = bt_cleared_addrs_count * (uint32_t) sizeof(bd_addr_t);
         int rc = tlv->store_tag(tlv_ctx, BT_BLACKLIST_TLV_TAG,
                                 (const uint8_t *) bt_cleared_addrs, bytes);
         printf("[BLACKLIST] Persisted %d entries (%lu bytes) to flash, rc=%d\n",
                bt_cleared_addrs_count, bytes, rc);
+        return rc == 0;
     }
 }
 
@@ -272,12 +279,65 @@ static bool bt_blacklist_contains(bd_addr_t addr) {
 // NVM_NUM_LINK_KEYS). The BOOTSEL-hold clear uses this so repeated holds
 // accumulate rather than rebuild (see bt_bootsel_hold_action()).
 static void bt_blacklist_add_unique(bd_addr_t addr) {
-    if (bt_cleared_addrs_count >= NVM_NUM_LINK_KEYS) return;
-    for (int i = 0; i < bt_cleared_addrs_count; i++) {
-        if (bd_addr_cmp(addr, bt_cleared_addrs[i]) == 0) return; // already listed
+    if (bt_blacklist_contains(addr)) return;
+    // A full list must still protect the controller just removed.
+    if (bt_cleared_addrs_count == NVM_NUM_LINK_KEYS) {
+        --bt_cleared_addrs_count;
+        memmove(bt_cleared_addrs, bt_cleared_addrs + 1, bt_cleared_addrs_count * sizeof(bd_addr_t));
     }
     bd_addr_copy(bt_cleared_addrs[bt_cleared_addrs_count++], addr);
     printf("[BLACKLIST] Added %s\n", bd_addr_to_str(addr));
+}
+
+bool bt_read_pairings(Pairings &out) {
+    static_assert(sizeof(out.saved) == NVM_NUM_LINK_KEYS * sizeof(bd_addr_t));
+    btstack_link_key_iterator_t it;
+    if (!gap_link_key_iterator_init(&it)) return false;
+    out = {};
+    link_key_t key;
+    link_key_type_t type;
+    while (out.count < out.capacity && gap_link_key_iterator_get_next(&it, out.saved[out.count], key, &type)) {
+        ++out.count;
+    }
+    gap_link_key_iterator_done(&it);
+    if (bt_is_connected()) bd_addr_copy(out.active, current_device_addr);
+    out.generation = pairing_generation;
+    out.busy = link_close != LinkClose::Idle;
+    return true;
+}
+
+// Only called after the tagged command matched the current pairing snapshot.
+void bt_manage_pairing(PairingAction action, const uint8_t *address) {
+    bd_addr_t addr;
+    bd_addr_copy(addr, address);
+    const bool live = acl_handle != HCI_CON_HANDLE_INVALID && bd_addr_cmp(addr, current_device_addr) == 0;
+    // Do not delete a key underneath a connection still opening its channels.
+    if (action == PairingAction::Remove ? live : (!live || !hid_interrupt_cid || !hid_control_cid)) return;
+
+    if (action != PairingAction::Disconnect) {
+        bd_addr_t previous[NVM_NUM_LINK_KEYS];
+        memcpy(previous, bt_cleared_addrs, sizeof(previous));
+        const int previous_count = bt_cleared_addrs_count;
+        bt_blacklist_add_unique(addr);
+        const bool persisted = bt_blacklist_persist();
+        if (persisted) gap_drop_link_key_for_bd_addr(addr);
+        link_key_t key;
+        link_key_type_t type = INVALID_LINK_KEY;
+        if (!persisted || gap_get_link_key_for_bd_addr(addr, key, &type)) {
+            memcpy(bt_cleared_addrs, previous, sizeof(previous));
+            bt_cleared_addrs_count = previous_count;
+            if (persisted) bt_blacklist_persist();
+            return;
+        }
+        bt_blacklist_dirty = false;
+    }
+    ++pairing_generation;
+    if (live) {
+        // Keep USB up through SET_REPORT and Desktop's read-back. The HCI
+        // disconnection event cancels this work before any new link can open.
+        link_close = action == PairingAction::Unpair ? LinkClose::Unplug : LinkClose::Disconnect;
+        close_due = make_timeout_time_ms(300);
+    }
 }
 
 // Remove the given address from the blacklist (if present). Defers the
@@ -758,6 +818,7 @@ static void __not_in_flash_func(hci_packet_handler)(uint8_t packet_type, uint16_
         }
 
         case HCI_EVENT_DISCONNECTION_COMPLETE: {
+            link_close = LinkClose::Idle;
 #if !ENABLE_SERIAL
             // Hide the USB device when no controller is paired (upstream behavior), EXCEPT when
             // wake is on (stay on the bus so a returning controller can signal a host wake) or
@@ -919,7 +980,8 @@ static void __not_in_flash_func(l2cap_packet_handler)(uint8_t packet_type, uint1
                         .LightBrightness = LightBrightness::Bright,
                     };
                     audio_controls.apply_mic(state, get_config().mic_select);
-                    apply_lightbar_color(state, get_config().lightbar);
+                    // Battery mode takes its first colour from a real input report.
+                    if (!get_config().lightbar_battery) apply_lightbar_color(state, get_config().lightbar);
                     update_state(state);
 
                     // Re-arm controller mic streaming for the new link. The 0x32
@@ -972,6 +1034,10 @@ static void __not_in_flash_func(l2cap_packet_handler)(uint8_t packet_type, uint1
             } else if (local_cid != 0 && local_cid == hid_interrupt_cid) {
                 hid_interrupt_cid = 0;
                 printf("[L2CAP] HID Interrupt closed cid=0x%04X\n", local_cid);
+                if (link_close == LinkClose::Closing && hid_control_cid) {
+                    l2cap_disconnect(hid_control_cid);
+                    break;
+                }
             } else {
                 printf("[L2CAP] Channel closed cid=0x%04X\n", local_cid);
                 break;
@@ -1017,6 +1083,26 @@ static bool control_send_wait(const uint8_t *data, uint16_t len, uint16_t timeou
     } while (hid_control_cid == cid && !time_reached(deadline));
 
     return false;
+}
+
+void bt_pairing_task() {
+    if (link_close == LinkClose::Idle || !time_reached(close_due)) return;
+    if (link_close == LinkClose::Closing) {
+        // The peer may not implement Virtual Cable Unplug or respond to L2CAP.
+        link_close = LinkClose::Idle;
+        bt_disconnect();
+        return;
+    }
+    const bool unplug = link_close == LinkClose::Unplug;
+    link_close = LinkClose::Closing;
+    close_due = make_timeout_time_ms(750);
+    if (unplug) {
+        // Bluetooth HID 3.1.2.2: HID_CONTROL | VIRTUAL_CABLE_UNPLUG. The
+        // recipient acknowledges by closing the channels, not with HANDSHAKE.
+        const uint8_t request = 0x15;
+        if (control_send_wait(&request, 1, 100)) return;
+    }
+    if (hid_interrupt_cid) l2cap_disconnect(hid_interrupt_cid);
 }
 
 bool __not_in_flash_func(bt_write)(const uint8_t *data, const uint16_t len) {
