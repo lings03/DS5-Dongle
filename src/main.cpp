@@ -30,6 +30,7 @@
 #include "config.h"
 #include "lightbar.h"
 #include "player_lights.h"
+#include "runtime_profile.h"
 #include "cmd.h"
 #include "fake_ds5.h"
 #include "status_gpio.h"
@@ -52,6 +53,7 @@ USBGetStateData interrupt_in_data{
 
 bool report_dirty = false;
 static PlayerLights player_lights;
+static BatteryLightbar battery_lightbar;
 
 void __not_in_flash_func(interrupt_loop)() {
     if (usb_keyboard_only || usb_reconfiguring || !tud_hid_ready()) return;
@@ -144,8 +146,11 @@ void __not_in_flash_func(on_bt_data)(CHANNEL_TYPE channel, uint8_t *data, uint16
         wake_on_bt_input(data + 3, len - 3);
         memcpy(&interrupt_in_data, data + 3, sizeof(interrupt_in_data));
         if (bt_is_connected()) {
-            player_lights.update(interrupt_in_data, get_config().player_light_battery, update_state);
+            const auto &config = get_config();
+            battery_lightbar.update(interrupt_in_data, config, now_us, runtime_profile_parts() != 0, update_state);
+            player_lights.update(interrupt_in_data, config.player_light_battery, update_state);
         } else {
+            battery_lightbar = {};
             player_lights = {};
             button_remap_reset();
         }
@@ -247,7 +252,8 @@ static void forward_output_report(uint8_t const *data, uint16_t len) {
     memcpy(&state, data, n);
 
     const auto &config = get_config();
-    filter_host_lightbar(state, config.lightbar);
+    if (n <= offsetof(SetStateData, LedBlue)) state.AllowLedColor = 0;
+    const auto light_command = filter_host_lightbar(state, config.lightbar, config.lightbar_battery);
     player_lights.filter_host(state, config.player_light_battery);
     if (config.trigger_reduce > 0) {
         state.AllowMotorPowerLevel = 1;
@@ -260,7 +266,9 @@ static void forward_output_report(uint8_t const *data, uint16_t len) {
     audio_controls.filter_host(state, n, config);
 
     memcpy(outputData + 3, &state, sizeof(SetStateData));
-    bt_write(outputData, sizeof(outputData));
+    if (bt_write(outputData, sizeof(outputData))) {
+        battery_lightbar.host_output(light_command, time_us_64());
+    }
 #if ENABLE_VERBOSE
     printf_hexdump(outputData,sizeof(outputData));
 #endif

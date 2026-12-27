@@ -979,9 +979,10 @@ static void __not_in_flash_func(l2cap_packet_handler)(uint8_t packet_type, uint1
                         .LightFadeAnimation = LightFadeAnimation::FadeOut,
                         .LightBrightness = LightBrightness::Bright,
                     };
-                    audio_controls.apply_mic(state, get_config().mic_select);
-                    // Battery mode takes its first colour from a real input report.
-                    if (!get_config().lightbar_battery) apply_lightbar_color(state, get_config().lightbar);
+                    const auto &config = get_config();
+                    audio_controls.apply_mic(state, config.mic_select);
+                    // Wait for a real battery report instead of flashing the saved colour on connect.
+                    if (!config.lightbar_battery) apply_lightbar_color(state, config.lightbar);
                     update_state(state);
 
                     // Re-arm controller mic streaming for the new link. The 0x32

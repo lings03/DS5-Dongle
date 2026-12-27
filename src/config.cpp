@@ -28,6 +28,7 @@ constexpr size_t LIGHTBAR_END = offsetof(Config_body, lightbar) + sizeof(Lightba
 constexpr size_t PLAYER_LIGHT_END = offsetof(Config_body, player_light_battery_present) + 1;
 constexpr size_t TOUCHPAD_MOUSE_TOGGLE_END = offsetof(Config_body, touchpad_mouse_toggle_button_present) + 1;
 constexpr size_t SPEAKER_SCALE_END = offsetof(Config_body, speaker_scale_present) + 1;
+constexpr size_t LIGHTBAR_BATTERY_END = offsetof(Config_body, lightbar_battery_present) + 1;
 constexpr uint32_t CONFIG_FLASH_OFFSET = PICO_FLASH_BANK_STORAGE_OFFSET - FLASH_SECTOR_SIZE;
 static ConfigStorage storage{};
 static Config &config = storage.config;
@@ -80,6 +81,7 @@ void config_valid() {
         config.body.touchpad_mouse_toggle_button_present = 0;
     }
     if (config.size < SPEAKER_SCALE_END) config.body.speaker_scale_present = 0;
+    if (config.size < LIGHTBAR_BATTERY_END) config.body.lightbar_battery_present = 0;
     if (config.size != sizeof(Config_body)) {
         config.size = sizeof(Config_body);
         printf("[Config] Config Body size is invalid\n");
@@ -212,6 +214,8 @@ void config_valid() {
     lightbar.locked = lightbar.locked == 1;
     body->player_light_battery = body->player_light_battery_present == 1 && body->player_light_battery == 1;
     body->player_light_battery_present = 1;
+    body->lightbar_battery = body->lightbar_battery_present != 1 || body->lightbar_battery != 0;
+    body->lightbar_battery_present = 1;
     if (body->touchpad_mouse_toggle_button_present != 1 ||
         !touchpad_mouse_toggle_button_valid(body->touchpad_mouse_toggle_button)) {
         if (body->touchpad_mouse_toggle_button_present == 1) {
@@ -352,6 +356,7 @@ void set_config(const uint8_t *new_config, const uint16_t len) {
     const auto previous_player_light = config.body.player_light_battery;
     const auto previous_touchpad_toggle = config.body.touchpad_mouse_toggle_button;
     const auto previous_speaker_scale = config.body.speaker_scale;
+    const auto previous_lightbar_battery = config.body.lightbar_battery;
     const auto copy_len = len < sizeof(Config_body) ? len : sizeof(Config_body);
     memcpy(&config.body, new_config, copy_len);
     // Older clients pad HID reports with zeros; only an explicit marker can request black.
@@ -370,6 +375,10 @@ void set_config(const uint8_t *new_config, const uint16_t len) {
         config.body.speaker_scale = previous_speaker_scale;
         config.body.speaker_scale_present = 1;
     }
+    if (copy_len < LIGHTBAR_BATTERY_END || config.body.lightbar_battery_present != 1) {
+        config.body.lightbar_battery = previous_lightbar_battery;
+        config.body.lightbar_battery_present = 1;
+    }
     config_valid();
 
     if (controller_connected && config.body.status_gpio_mode != STATUS_GPIO_MODE_BUTTON) {
@@ -385,8 +394,9 @@ void set_config(const uint8_t *new_config, const uint16_t len) {
     }
     SetStateData state{};
     const auto &lightbar = config.body.lightbar;
-    if (previous.red != lightbar.red || previous.green != lightbar.green ||
-        previous.blue != lightbar.blue || (!previous.locked && lightbar.locked)) {
+    if (!config.body.lightbar_battery &&
+        (previous.red != lightbar.red || previous.green != lightbar.green || previous.blue != lightbar.blue ||
+         (lightbar.locked && (!previous.locked || previous_lightbar_battery)))) {
         apply_lightbar_color(state, lightbar);
     }
     if (config.body.trigger_reduce > 0) {

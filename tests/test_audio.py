@@ -20,11 +20,11 @@ class AudioTests(unittest.TestCase):
         cfg.update(config_version=5, haptics_gain=1, audio_buffer_length=48, speaker_gain=2, lock_volume=2)
         self.assertIsNone(cfg['speaker_scale'])
         legacy = tool.pack_config(cfg)
-        self.assertEqual(legacy[41:], bytes([0, 0]))
+        self.assertEqual(legacy[41:43], bytes([0, 0]))
         for percent in (0, 30, 100):
             encoded = tool.pack_config(dict(cfg, speaker_scale=percent))
             self.assertEqual(encoded[:41], legacy[:41])
-            self.assertEqual(encoded[41:], bytes([percent, 1]))
+            self.assertEqual(encoded[41:43], bytes([percent, 1]))
             self.assertEqual(tool.unpack_config(encoded)['speaker_scale'], percent)
         with self.assertRaises(ValueError):
             tool.pack_config(dict(cfg, speaker_scale=101))

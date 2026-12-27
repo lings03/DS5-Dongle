@@ -236,6 +236,23 @@ the battery recovers or the controller starts charging.
 
 To opt out at build time, configure with `-DENABLE_BATT_LED=OFF`. Default is ON.
 
+### Battery colour outside games
+
+By default the RGB light bar tracks charge, including while plugged in. Full charge is green.
+
+| Charge | 0–20% | 21–50% | 51–80% | 81–100% |
+| --- | --- | --- | --- | --- |
+| Colour | Red | Yellow | Blue | Green |
+
+A game takes control when it sends a colour. A light reset restores the battery colour.
+If the game omits the reset, the dongle falls back after 30 seconds without host output reports
+when no runtime profile is active. This can happen during a game that sets a static colour once
+and then stops sending output.
+
+Turn this off under Controller lights or run `python tools/config_tool.py set lightbar_battery=0`
+to use the saved fixed colour, restore-on-exit and colour lock settings. The five white player
+lights work independently.
+
 ### Battery level on the controller's player lights
 
 Run `python tools/config_tool.py set player_light_battery=1` to enable the display and save it to flash.

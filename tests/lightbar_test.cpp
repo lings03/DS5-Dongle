@@ -60,8 +60,78 @@ static void test_player_lights() {
     assert(attempts == 7 && sent_lights == 0x3b);
 }
 
+static int rgb_attempts = 0;
+static LightbarRgb sent_rgb{};
+
+static bool record_rgb(const SetStateData &state) {
+    const auto bytes = reinterpret_cast<const uint8_t *>(&state);
+    assert(bytes[0] == 0 && bytes[1] == 0x04 && bytes[43] == 0);
+    sent_rgb = {bytes[44], bytes[45], bytes[46]};
+    return ++rgb_attempts > 1;
+}
+
+static void test_battery_lightbar() {
+    constexpr LightbarRgb red{255, 0, 0}, yellow{255, 255, 0}, blue{0, 0, 255}, green{0, 255, 0};
+    constexpr LightbarRgb colors[] = {red, red, red, yellow, yellow, yellow, blue, blue, blue, green, green};
+    Config_body config{};
+    config.lightbar = {17, 76, 255, 1, 1, 1};
+    config.lightbar_battery = 1;
+    config.player_light_battery = 1;
+    for (uint8_t level = 0; level <= 10; ++level) {
+        assert(battery_lightbar_color(Discharging, level, config.lightbar) == colors[level]);
+        assert(battery_lightbar_color(Charging, level, config.lightbar) == colors[level]);
+    }
+    constexpr LightbarRgb fixed{17, 76, 255};
+    assert(battery_lightbar_color(Complete, 0, config.lightbar) == green);
+    assert(battery_lightbar_color(ChargingError, 1, config.lightbar) == fixed);
+    assert(battery_lightbar_color(Discharging, 15, config.lightbar) == fixed);
+
+    BatteryLightbar bar;
+    USBGetStateData report{.PowerPercent = 8, .Power = Discharging};
+    bar.update(report, config, 0, false, record_rgb);
+    bar.update(report, config, 1, false, record_rgb); // retry a full queue
+    report.PowerPercent = 6;
+    bar.update(report, config, 2, false, record_rgb);
+    assert(rgb_attempts == 2 && sent_rgb == blue);
+    report.SensorTimestamp = 10'200'000;
+    bar.update(report, config, 3, false, record_rgb);
+    assert(rgb_attempts == 3);
+
+    // A game's RGB survives the white LED filter and the saved manual lock.
+    PlayerLights lights;
+    auto host = host_color(true, true);
+    host.AllowPlayerIndicators = 1;
+    const auto command = filter_host_lightbar(host, config.lightbar, config.lightbar_battery);
+    lights.filter_host(host, config.player_light_battery);
+    assert(command == LightbarCommand::GameColor && host.AllowLedColor && host.LedRed == 8);
+    assert(!host.AllowPlayerIndicators);
+    bar.host_output(command, 4);
+    report.PowerPercent = 2;
+    bar.update(report, config, 10, false, record_rgb);
+    assert(rgb_attempts == 3);
+    host = host_color(false, true);
+    bar.host_output(filter_host_lightbar(host, config.lightbar, true), 11);
+    bar.update(report, config, 12, true, record_rgb);
+    assert(rgb_attempts == 4 && sent_rgb == red);
+
+    // A constant colour stays in place while game outputs or a profile continue.
+    bar.host_output(LightbarCommand::GameColor, 20);
+    bar.host_output(LightbarCommand::None, 25'000'000);
+    bar.update(report, config, 54'999'999, false, record_rgb);
+    bar.update(report, config, 60'000'000, true, record_rgb);
+    assert(rgb_attempts == 4);
+    report.PowerPercent = 4;
+    bar.update(report, config, 60'000'001, false, record_rgb);
+    assert(rgb_attempts == 5 && sent_rgb == yellow);
+    config.lightbar_battery = 0;
+    bar.update(report, config, 60'000'002, false, record_rgb);
+    bar.update(report, config, 60'000'003, false, record_rgb);
+    assert(rgb_attempts == 6 && sent_rgb == fixed);
+}
+
 int main() {
-    static_assert(sizeof(Config_body) == 43);
+    static_assert(sizeof(Config_body) == 45);
+    test_battery_lightbar();
     test_player_lights();
     SetStateData state{};
     apply_lightbar_color(state, DEFAULT_LIGHTBAR);

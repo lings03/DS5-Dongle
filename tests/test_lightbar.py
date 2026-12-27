@@ -4,6 +4,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('config_tool', ROOT / 'tools/config_tool.py')
@@ -34,6 +35,28 @@ class LightbarTests(unittest.TestCase):
         cfg['player_light_battery'] = 2
         with self.assertRaises(ValueError):
             tool.pack_config(cfg)
+
+    def test_lightbar_battery_config(self):
+        cfg = tool.unpack_config(bytes(tool.BODY_SIZE))
+        cfg.update(config_version=5, haptics_gain=1.0, audio_buffer_length=48, player_light_battery=1)
+        self.assertIsNone(cfg['lightbar_battery'])
+        legacy = tool.pack_config(cfg)
+        self.assertEqual(legacy[43:], bytes([0, 0]))
+        for enabled in (0, 1):
+            updated = dict(cfg, lightbar_battery=enabled)
+            body = tool.pack_config(updated)
+            self.assertEqual(body[:43], legacy[:43])
+            self.assertEqual(body[43:], bytes([enabled, 1]))
+            self.assertEqual(tool.unpack_config(body), updated)
+        with self.assertRaises(ValueError):
+            tool.pack_config(dict(cfg, lightbar_battery=2))
+
+        dev = Mock()
+        dev.get_feature_report.return_value = bytes([0xf7]) + legacy[:43]
+        with patch.object(tool, 'open_device', return_value=dev):
+            with self.assertRaisesRegex(SystemExit, 'does not support'):
+                tool.cmd_set(Mock(assignments=['lightbar_battery=1'], no_save=False))
+        dev.send_feature_report.assert_not_called()
 
     def test_host_reports(self):
         with tempfile.TemporaryDirectory() as directory:

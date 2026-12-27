@@ -65,13 +65,16 @@ struct __attribute__((packed)) Config_body {
     uint8_t touchpad_mouse_toggle_button_present;
     uint8_t speaker_scale; // Built-in speaker PCM amplitude, 0..100 percent (100 = unchanged)
     uint8_t speaker_scale_present; // Distinguishes an explicit mute from old zero-padded writes.
+    uint8_t lightbar_battery; // Show charge while the game is not controlling the RGB light bar.
+    uint8_t lightbar_battery_present;
 };
 
 static_assert(offsetof(Config_body, lightbar) == 31);
 static_assert(offsetof(Config_body, player_light_battery) == 37);
 static_assert(offsetof(Config_body, touchpad_mouse_toggle_button) == 39);
 static_assert(offsetof(Config_body, speaker_scale) == 41);
-static_assert(sizeof(Config_body) == 43);
+static_assert(offsetof(Config_body, lightbar_battery) == 43);
+static_assert(sizeof(Config_body) == 45);
 static_assert(sizeof(Config_body) + 1 <= 63); // 0xF6 funcid + body
 
 struct __attribute__((packed)) Config {

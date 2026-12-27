@@ -316,6 +316,7 @@ FIELDS = [
      lambda v: 0 <= v < BUTTON_COUNT and v != BUTTON_NAME_TO_ID["pad"],
      "ButtonId held with touchpad click to toggle mouse (20=PS/Home default, 27=Disable; 21=Pad disallowed)"),
     ("speaker_scale",      "u8",    lambda v: 0 <= v <= 100,     "[0, 100] built-in speaker only (0 mute, 100 unchanged)"),
+    ("lightbar_battery",   "u8",    lambda v: v in (0, 1),       "0:manual RGB settings 1:battery colour outside games (default)"),
 ]
 FIELD_NAMES = [f[0] for f in FIELDS]
 # Little-endian, no padding -- matches __attribute__((packed)) Config_body.
@@ -324,6 +325,7 @@ PRESENCE_DEFAULTS = {
     "player_light_battery": dict(player_light_battery=0),
     "touchpad_mouse_toggle_button": dict(touchpad_mouse_toggle_button=BUTTON_NAME_TO_ID["home"]),
     "speaker_scale": dict(speaker_scale=None),  # older firmware or haptics-only board
+    "lightbar_battery": dict(lightbar_battery=None),  # no capability marker on older firmware
 }
 STRUCT_FMT = "<" + "".join(KIND_TO_CODE[kind] + ("B" if name in PRESENCE_DEFAULTS else "")
                           for name, kind, *_ in FIELDS)
@@ -349,7 +351,7 @@ def pack_config(cfg):
     values = []
     for name, kind, validator, _helptext in FIELDS:
         value = cfg[name]
-        if name == "speaker_scale" and value is None:
+        if name in ("speaker_scale", "lightbar_battery") and value is None:
             values.extend((0, 0))  # leave the presence marker clear
             continue
         if not validator(value):
@@ -534,8 +536,10 @@ def save_to_flash(dev):
 
 
 def fmt_value(name, value):
+    if value is None:
+        return "unsupported"
     if name == "speaker_scale":
-        return "unsupported" if value is None else f"{value}%"
+        return f"{value}%"
     if name == "haptics_gain":
         return f"{value:.3f}"
     if name == "touchpad_mouse_toggle_button":
@@ -613,6 +617,8 @@ def cmd_set(args):
         cfg = read_config(dev)
         if "speaker_scale" in updates and cfg["speaker_scale"] is None:
             sys.exit("This firmware does not support built-in speaker scaling. No settings were changed.")
+        if "lightbar_battery" in updates and cfg["lightbar_battery"] is None:
+            sys.exit("This firmware does not support battery colours on the light bar. No settings were changed.")
         cfg.update(updates)
         new_cfg = write_config(dev, cfg, save=not args.no_save)
     finally:
