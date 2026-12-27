@@ -1,8 +1,7 @@
 name: Build firmware
 
-# Every push builds all firmware variants. A successful build of the default
-# branch then replaces the repository's single `latest` release, so there is
-# always exactly one release and it always matches the tip of that branch.
+# Firmware changes build all variants. Editing only the changelog and its
+# publishing workflow updates the existing release without replacing its UF2s.
 #
 # Versions are <upstream version>-lings.<N>, where N is the number of commits
 # this fork is ahead of the original project (awalol/DS5Dongle). The firmware
@@ -32,6 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      notes_only: ${{ steps.version.outputs.notes_only }}
 
     steps:
       - name: Checkout
@@ -41,8 +41,16 @@ jobs:
 
       - name: Count commits ahead of upstream
         id: version
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push && "$BEFORE" != 0000000000000000000000000000000000000000 ]] &&
+             git diff --quiet "$BEFORE" HEAD -- . ':(exclude)UPDATES.md' ':(exclude).github/workflows/build.yml' &&
+             ! git diff --quiet "$BEFORE" HEAD -- UPDATES.md; then
+            echo "notes_only=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git fetch --quiet --no-tags "https://github.com/${UPSTREAM_REPO}.git" "$UPSTREAM_REF"
           ahead="$(git rev-list --count FETCH_HEAD..HEAD)"
           version="${UPSTREAM_VERSION}-lings.${ahead}"
@@ -52,6 +60,7 @@ jobs:
   build:
     name: Build UF2 artifacts
     needs: version
+    if: needs.version.outputs.notes_only != 'true'
     uses: ./.github/workflows/build-firmware.yml
     with:
       version: ${{ needs.version.outputs.version }}
@@ -64,7 +73,10 @@ jobs:
     name: Update the latest release
     needs: [version, build]
     # Only the default branch feeds the release; other branches just build.
-    if: github.ref_name == github.event.repository.default_branch
+    if: >-
+      !cancelled() && github.ref_name == github.event.repository.default_branch &&
+      needs.version.result == 'success' &&
+      (needs.build.result == 'success' || needs.version.outputs.notes_only == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -77,8 +89,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Download UF2 artifacts
+        if: needs.version.outputs.notes_only != 'true'
         uses: actions/download-artifact@v8
         with:
           pattern: ds5-bridge*
@@ -88,6 +103,7 @@ jobs:
           skip-decompress: true
 
       - name: Collect release assets
+        if: needs.version.outputs.notes_only != 'true'
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
@@ -103,23 +119,32 @@ jobs:
             cp "$uf2" release-assets/
           done
           cp tools/config_tool.py release-assets/config_tool.py
+          cp UPDATES.md release-assets/
           ls -l release-assets
 
-      - name: Replace the latest release
+      - name: Publish the firmware or refresh its notes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.version.outputs.version }}
+          NOTES_ONLY: ${{ needs.version.outputs.notes_only }}
         run: |
           set -euo pipefail
 
-          subject="$(git log -1 --format=%s "$GITHUB_SHA")"
-          short="${GITHUB_SHA::7}"
+          revision="$GITHUB_SHA"
+          if [[ "$NOTES_ONLY" == true ]]; then
+            revision="$(gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" --jq .object.sha)"
+            git diff --quiet "$revision" HEAD -- . ':(exclude)UPDATES.md' ':(exclude).github/workflows/build.yml'
+            VERSION="$(gh release view latest --json name --jq .name)"
+          fi
+          changes="$(awk -v heading="## $VERSION" '/^## / { show = ($0 == heading); next } show' UPDATES.md)"
           {
-            echo "Automatic build of \`${GITHUB_REF_NAME}\` at [\`${short}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}): ${subject}"
+            if [[ -n "$changes" ]]; then
+              printf '%s\n\n' "$changes"
+            fi
+            echo "[\`${revision::7}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${revision}) · [更新历史 / History](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/UPDATES.md)"
             echo
             echo "\`${VERSION}\` = upstream \`${UPSTREAM_VERSION}\` ([${UPSTREAM_REPO}](${GITHUB_SERVER_URL}/${UPSTREAM_REPO})) plus the commits this fork is ahead."
-            echo "This release is replaced by every successful build, so it always matches the tip of the branch."
             echo
             echo "| File | Board |"
             echo "| --- | --- |"
@@ -129,6 +154,13 @@ jobs:
             echo "| \`ds5-bridge-debug-${VERSION}.uf2\` | Pico 2 W with USB serial logging |"
             echo "| \`config_tool.py\` | Command-line configuration tool |"
           } > notes.md
+
+          if [[ "$NOTES_ONLY" == true ]]; then
+            test -n "$changes"
+            gh release upload latest UPDATES.md --clobber
+            gh release edit latest --notes-file notes.md
+            exit 0
+          fi
 
           # One release only: drop the previous one together with its tag, then
           # publish this build under the same tag at the new commit. Done
