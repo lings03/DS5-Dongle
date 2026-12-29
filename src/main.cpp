@@ -34,6 +34,7 @@
 #include "cmd.h"
 #include "fake_ds5.h"
 #include "status_gpio.h"
+#include "input_timeout.h"
 #include "pico/time.h"
 #if ENABLE_BATT_LED
 #include "battery_led.h"
@@ -54,6 +55,7 @@ USBGetStateData interrupt_in_data{
 bool report_dirty = false;
 static PlayerLights player_lights;
 static BatteryLightbar battery_lightbar;
+static InputTimeout input_timeout;
 
 void __not_in_flash_func(interrupt_loop)() {
     if (usb_keyboard_only || usb_reconfiguring || !tud_hid_ready()) return;
@@ -70,6 +72,16 @@ void __not_in_flash_func(interrupt_loop)() {
         report_dirty = realtime;
         printf("[USBHID] tud_hid_report error\n");
     }
+}
+
+static void input_timeout_task() {
+    if (!input_timeout.expired(time_us_32())) return;
+    printf("[Main] Controller reports stopped, releasing the inputs\n");
+    release_inputs(interrupt_in_data);
+    report_dirty = true;
+    button_remap_reset();
+    button_shortcut_reset(); // a tick would take the release for a tap
+    if (!usb_keyboard_only && !usb_reconfiguring) touchpad_mouse_tick(interrupt_in_data);
 }
 
 void __not_in_flash_func(on_bt_data)(CHANNEL_TYPE channel, uint8_t *data, uint16_t len) {
@@ -146,11 +158,13 @@ void __not_in_flash_func(on_bt_data)(CHANNEL_TYPE channel, uint8_t *data, uint16
         wake_on_bt_input(data + 3, len - 3);
         memcpy(&interrupt_in_data, data + 3, sizeof(interrupt_in_data));
         if (bt_is_connected()) {
+            input_timeout.on_report(static_cast<uint32_t>(now_us));
             const auto &config = get_config();
             battery_lightbar.update(interrupt_in_data, config, now_us, runtime_profile_parts() != 0, update_state);
             player_lights.update(interrupt_in_data, config.player_light_battery, update_state);
         } else {
             battery_lightbar = {};
+            input_timeout.stop();
             player_lights = {};
             button_remap_reset();
         }
@@ -355,10 +369,10 @@ int main() {
     };
     tusb_init(BOARD_TUD_RHPORT, &dev_init);
 #if !ENABLE_SERIAL
-    if (!usb_keyboard_only) {
-        sleep_ms(150);
-        tud_disconnect();
-    }
+    if (!usb_keyboard_only) sleep_ms(150);
+    // Nobody answers the host until the main loop runs, and Linux repeats a request that got
+    // lost only after 5 s. So the wake keyboard connects right before the loop.
+    tud_disconnect();
 #endif
     board_init_after_tusb();
 #if ENABLE_SERIAL
@@ -416,6 +430,7 @@ int main() {
     audio_init();
 
 #if !ENABLE_SERIAL
+    if (usb_keyboard_only) tud_connect();
     watchdog_enable(1000, true);
 #endif
 
@@ -424,6 +439,7 @@ int main() {
         watchdog_update();
 #endif
         cyw43_arch_poll();
+        bt_packet_type_task();
         tud_task();
         bt_pairing_task();
         wake_task();
@@ -434,6 +450,7 @@ int main() {
 #if ENABLE_DEBUG
         debug_log_core1_stack_usage();
 #endif
+        input_timeout_task();
         interrupt_loop();
 #if ENABLE_BATT_LED
         battery_led_tick();

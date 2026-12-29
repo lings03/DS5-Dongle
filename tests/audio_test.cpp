@@ -16,7 +16,8 @@ uint8_t reportSeqCounter;
 static uint64_t now;
 uint64_t time_us_64() { return now; }
 void sleep_ms(int) {}
-void sleep_us(int) {}
+void __wfe() {}
+void __mem_fence_acquire() {}
 void flash_safe_execute_core_init() {}
 void multicore_launch_core1_with_stack(void (*)(), uint32_t *, size_t) {}
 
@@ -26,6 +27,7 @@ struct queue_t {
 };
 void queue_init(queue_t *q, size_t size, size_t capacity) { *q = {size, capacity, {}}; }
 size_t queue_get_level(queue_t *q) { return q->packets.size(); }
+size_t queue_get_level_unsafe(queue_t *q) { return queue_get_level(q); }
 bool queue_is_full(queue_t *q) { return queue_get_level(q) == q->capacity; }
 bool queue_try_add(queue_t *q, const void *src) {
     if (queue_is_full(q)) return false;

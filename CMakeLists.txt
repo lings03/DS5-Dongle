@@ -127,6 +127,7 @@ add_executable(ds5-bridge
         src/audio.cpp
         src/elastic.cpp
         src/bt.cpp
+        src/radio_read.cpp
         src/button_functions.cpp
         src/config.cpp
         src/status_gpio.cpp
@@ -140,12 +141,18 @@ add_executable(ds5-bridge
         src/button_utils.h
 )
 
+target_link_options(ds5-bridge PRIVATE
+        "LINKER:--wrap=cyw43_btbus_read"
+        "LINKER:--wrap=cybt_mem_write_idx"
+        "LINKER:--wrap=cyw43_bluetooth_hci_process")
+
 if (ENABLE_DEBUG)
         target_sources(ds5-bridge PRIVATE src/debug.cpp)
 endif ()
 
 if (ENABLE_BATT_LED)
         target_sources(ds5-bridge PRIVATE src/battery_led.cpp)
+        target_link_options(ds5-bridge PRIVATE "LINKER:--wrap=cyw43_await_background_or_timeout_us")
 endif ()
 
 # Cockos WDLResampler
