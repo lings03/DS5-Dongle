@@ -232,6 +232,36 @@ int main() {
     runtime_profile_task();
     assert(runtime_profile_parts() == 0 && reconnects == 1); // same stored identity
 
+    // A sleeping host also loses the controller after a few seconds. The
+    // profile outlasts that and gets a full lease once the host resumes.
+    pico_cmd_set(0xf6, as_ds5, sizeof(as_ds5));
+    suspended = true;
+    runtime_profile_task();
+    connected = false;
+    now += 600 * SECOND;
+    runtime_profile_task();
+    assert(runtime_profile_mode() == RUNTIME_MODE_DS5 && runtime_profile_lease_seconds() == 30);
+    suspended = false;
+    now += 29 * SECOND;
+    runtime_profile_task();
+    assert(runtime_profile_mode() == RUNTIME_MODE_DS5);
+    now += SECOND;
+    runtime_profile_task();
+    assert(runtime_profile_parts() == 0);
+
+    // Hiding the device after a disconnect idles the bus of an awake host.
+    // That is not sleep, so the lease keeps running.
+    connected = true;
+    pico_cmd_set(0xf6, as_ds5, sizeof(as_ds5));
+    runtime_profile_task();
+    connected = false;
+    suspended = true;
+    now += 30 * SECOND;
+    runtime_profile_task();
+    assert(runtime_profile_parts() == 0);
+    connected = true;
+    suspended = false;
+
     // A release build ignores the dev shortcut, malformed requests and
     // commands targeting another board, even on padded HID writes.
     const uint8_t bare[63] = {0x04};

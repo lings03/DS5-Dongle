@@ -120,7 +120,13 @@ void runtime_profile_task() {
     //    drivers, which can outlast the lease. Expiring then would re-enumerate
     //    again and the two sides could chase each other.
     // Either way the lease restarts in full once the host is back.
-    const bool hold = presented && (usb_reconfiguring || tud_suspended());
+    //
+    // Sleep also drops the Bluetooth link after a few seconds, so it lasts until
+    // the host resumes. It has to begin with a controller connected: hiding the
+    // device after a disconnect idles the bus as well, while the host is awake.
+    static bool host_asleep = false;
+    host_asleep = tud_suspended() && (host_asleep || bt_is_connected());
+    const bool hold = host_asleep || (presented && usb_reconfiguring);
     runtime_change([&] {
         const uint8_t dropped = runtime_profile_expire(hold);
         if (dropped) {

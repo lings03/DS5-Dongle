@@ -24,7 +24,8 @@ that the emulated identity can never outlive its purpose:
   and the dongle re-enumerates with its stored identity.
 - **Held while the host sleeps.** A suspended host cannot renew the lease, and
   reverting the identity would re-enumerate and wake it, so the lease is frozen
-  until the host resumes.
+  until the host resumes, even after the controller disconnects. A PC that keeps
+  USB powered while shut down looks the same; its lease runs from the next boot.
 - **Writes are guarded.** While the identity the host was given differs from
   the real controller (by overlay *or* by stored `controller_mode`), feature
   reports `0x80` and `0x60`-`0x62` from the host are dropped instead of being

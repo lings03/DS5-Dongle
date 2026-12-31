@@ -104,7 +104,8 @@ struct USBGetStateData {
 inline USBGetStateData interrupt_in_data{};
 inline bool spk_active = false, is_dse = true;
 inline bool audio_mic_active() { return false; }
-inline bool bt_is_connected() { return true; }
+inline bool connected = true;
+inline bool bt_is_connected() { return connected; }
 inline Pairings bindings;
 inline PairingAction last_action{};
 inline uint8_t last_address[6]{};
