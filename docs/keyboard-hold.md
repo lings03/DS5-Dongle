@@ -82,7 +82,7 @@ remain independent. Gamepad output is preserved as with other keyboard mappings.
   until a hold, pulse or reset changes it.
 - Old firmware does not understand the new flag and normalizes these slots
   to disabled; existing slots keep their meanings on the new firmware.
-- The companion ds5dongle-config-web editor supports hold, hold-chord and modifier-hold modes,
+- The companion DS5-Desktop editor supports hold, hold-chord and modifier-hold modes,
   including controller capture and the same flag validation.
 - Keyboard support still uses `ENABLE_WAKE_HID`; decoupling that build option
   remains outside this implementation.
