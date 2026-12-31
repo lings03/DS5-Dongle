@@ -1,5 +1,16 @@
 # DS5 Dongle · Historique des versions
 
+## v0.8.1-lings.31
+
+- **Amélioration** En fréquence « Temps réel », les commandes de la manette parviennent plus vite au PC, même pendant la lecture audio.
+- **Correctif** Après une veille prolongée, un jeu en cours pouvait perdre un instant son modèle de manette et ses boutons.
+
+## v0.8.1-lings.26
+
+- **Amélioration** La réception Bluetooth et l’audio laissent plus de temps aux commandes de la manette.
+- **Correctif** Les boutons ne restent plus enfoncés quand la manette cesse d’émettre.
+- **Correctif** L’adaptateur se rétablit seul si sa puce radio ne répond plus et réveille le PC de façon plus fiable.
+
 ## v0.8.1-lings.23
 
 - **Nouveau** La barre lumineuse indique la charge en rouge, jaune, bleu ou vert et laisse les jeux choisir la couleur.
@@ -13,13 +24,3 @@
 ## v0.8.1-lings.19
 
 - **Nouveau** Desktop peut identifier la carte et faire passer automatiquement l’adaptateur en mode de mise à jour.
-
-## v0.8.1-lings.18
-
-- **Amélioration** L’adaptateur vérifie les réglages enregistrés pour que Desktop puisse signaler les échecs d’écriture.
-- **Correctif** Le microphone, les raccourcis et le réveil sur socle fonctionnent mieux après une reconnexion.
-
-## v0.8.1-lings.16
-
-- **Nouveau** L’adaptateur accepte la DualSense Edge et les emplacements de jumelage pour plusieurs appareils.
-- **Correctif** La manette pouvait se déconnecter à nouveau à la sortie de veille du PC.
