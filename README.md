@@ -176,6 +176,16 @@ the host can cache its requested value. Ignoring UAC changes cannot prevent a ga
 Windows per-application mixer from attenuating audio samples before they reach
 the dongle.
 
+### Buttons work, but there is no sound or haptics
+
+The USB host controller may be out of resources, especially if Windows shows **Not enough USB controller resources**.
+Windows reserves the audio endpoints only when a game opens them, so buttons can keep working without them. It does
+not tell the dongle when that fails, so the firmware cannot detect it.
+
+Move the dongle, or another receiver with many functions such as a Steam Controller Puck, to a port on a different USB
+host controller. Then reconnect the controller. A USB hub does not help, because it shares the host controller it is
+plugged into. **View → Devices by connection** in Device Manager shows which devices share one.
+
 ## Community Fork
 
 ### Audio Auto Haptics fork [loteran/DS5Dongle](https://github.com/loteran/DS5Dongle)
