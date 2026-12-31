@@ -52,24 +52,23 @@ USBGetStateData interrupt_in_data{
     .Touch = {.Finger = {{.NotTouching = 1}, {.NotTouching = 1}}},
 };
 
-bool report_dirty = false;
+static bool report_dirty = false;
 static PlayerLights player_lights;
 static BatteryLightbar battery_lightbar;
 static InputTimeout input_timeout;
 
 void __not_in_flash_func(interrupt_loop)() {
-    if (usb_keyboard_only || usb_reconfiguring || !tud_hid_ready()) return;
-
     const bool realtime = get_config().polling_rate_mode == 3;
     if (realtime && !report_dirty) return;
+    if (usb_keyboard_only || usb_reconfiguring || !tud_hid_ready()) return;
 
     USBGetStateData report = interrupt_in_data;
-    report_dirty = false;
     touchpad_mouse_filter_report(report);
     button_remap_apply(report, to_ms_since_boot(get_absolute_time()));
-    if (!tud_hid_report(0x01, &report, sizeof(report))) {
-        // Fixed-rate modes retry every poll. Real-time mode needs a fresh flag.
-        report_dirty = realtime;
+    if (tud_hid_report(0x01, &report, sizeof(report))) {
+        report_dirty = false;
+    } else {
+        // Keep a pending real-time report for the next attempt.
         printf("[USBHID] tud_hid_report error\n");
     }
 }
@@ -157,7 +156,8 @@ void __not_in_flash_func(on_bt_data)(CHANNEL_TYPE channel, uint8_t *data, uint16
         // modes silently breaks wake while the host is suspended.
         wake_on_bt_input(data + 3, len - 3);
         memcpy(&interrupt_in_data, data + 3, sizeof(interrupt_in_data));
-        if (bt_is_connected()) {
+        const bool connected = bt_is_connected();
+        if (connected) {
             input_timeout.on_report(static_cast<uint32_t>(now_us));
             const auto &config = get_config();
             battery_lightbar.update(interrupt_in_data, config, now_us, runtime_profile_parts() != 0, update_state);
@@ -173,7 +173,13 @@ void __not_in_flash_func(on_bt_data)(CHANNEL_TYPE channel, uint8_t *data, uint16
             touchpad_mouse_tick(interrupt_in_data);
         }
 
-        report_dirty = get_config().polling_rate_mode == 3;
+        if (get_config().polling_rate_mode == 3) {
+            report_dirty = true;
+            // BTstack and TinyUSB run on core 0 in the polling build.
+            // Arm IN before draining the rest of the radio ring. Leave a
+            // disconnect release or a busy endpoint to the main loop.
+            if (connected) interrupt_loop();
+        }
 #if ENABLE_BATT_LED
         battery_led_note_report();
 #endif
@@ -441,6 +447,12 @@ int main() {
         cyw43_arch_poll();
         bt_packet_type_task();
         tud_task();
+        // USB may have just reaped the previous transfer. The pending input
+        // may have timed out while the endpoint was busy.
+        if (report_dirty && get_config().polling_rate_mode == 3) {
+            input_timeout_task();
+            interrupt_loop();
+        }
         bt_pairing_task();
         wake_task();
         runtime_profile_task();
